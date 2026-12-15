@@ -1,39 +1,50 @@
 ---
 name: youtube-receitas-ebook
-description: Usar para transformar vídeos de receitas já baixados (pela skill youtube-receitas-playlist) em ebooks PDF — extrai descrição e quadros dos vídeos, escreve as receitas em pt-BR com subagentes (grupos de 4) e gera o livro completo (capa, introdução, sumário, receitas, créditos) mais um PDF por receita.
+description: Usar para transformar vídeos de receitas já baixados (pela skill youtube-receitas-playlist) em ebooks PDF — extrai descrição e quadros, TRANSCREVE a narração localmente (Whisper, obrigatório), escreve as receitas em pt-BR com subagentes (grupos de 4) e gera o livro completo no design "Confeitaria" (capa ilustrada, introdução, sumário, receitas, créditos) mais um PDF por receita.
 ---
 
 # Vídeos de receitas -> ebooks PDF
 
-Fluxo: preparar fontes -> escrever receitas (JSON) -> gerar PDFs -> conferir visualmente.
-Scripts em `.claude/skills/youtube-receitas-ebook/scripts/` (ES modules). Tudo trabalha na pasta do livro, padrão `<projeto>/livro-de-receitas/` (passe outra pasta como 1º argumento).
+Ordem SEMPRE: 1) fontes (descrição + quadros) -> 2) transcrição (obrigatória) -> 3) escrever receitas -> 4) gerar PDFs -> 5) conferência visual.
+Scripts em `.claude/skills/youtube-receitas-ebook/scripts/`. Tudo trabalha na pasta do livro, padrão `<projeto>/livro-de-receitas/` (outra pasta como 1º argumento).
 
 ## Pré-requisitos
 
 - Skill `youtube-receitas-playlist` já executada: existem `sobremesas.json` e `videos/NN-<id>.mp4` na pasta do livro.
-- Playwright instalado em `../youtube-receitas-playlist/scripts` (`npm i` lá). Os scripts reutilizam o `launch.mjs` dele (cai para qualquer chromium em `%LOCALAPPDATA%/ms-playwright`).
-- Uma vez: `cd .claude/skills/youtube-receitas-ebook/scripts && npm i` (instala `pdf-lib`).
+- Playwright instalado em `../youtube-receitas-playlist/scripts` (`npm i` lá); os scripts reutilizam o `launch.mjs` dele.
+- Uma vez: `cd scripts && npm i` (instala `pdf-lib`).
+- Uma vez (transcrição e prévia): `python -m venv scripts/.venv` e depois `scripts/.venv/Scripts/pip install -r scripts/requirements.txt` (faster-whisper, `av==15.1.0`, pymupdf). Não suba o `av`: o 19.x quebra o faster-whisper 1.2.1 (TypeError em `metadata_errors`).
 - ffmpeg: usa `node_modules/ffmpeg-static` do projeto, ou `FFMPEG=<caminho>`.
-- Opcional, só para conferir PDFs: `pip install pymupdf` (usado por `preview-pdf.py`).
 
 ## 1. Preparar as fontes
 
 `node prep-sources.mjs [pasta] [--frames 16] [--only 1,2] [--force] [--skip-web] [--skip-frames]`
 
-Gera, por vídeo `NN`:
-- `fontes/NN.json`: título, canal, views, duração, **descrição completa** e metadados de legenda;
-- `frames/NN/f01..f16.jpg` (960 px de largura, distribuídos no vídeo) e candidatos de capa `cover-85/90/95.jpg` (prato pronto costuma aparecer no fim; `cover.jpg` = 90%);
-- `fontes/_resumo.json` com o log.
+Gera, por vídeo `NN`: `fontes/NN.json` (título, canal, views, duração, **descrição completa**), `frames/NN/f01..f16.jpg` (960 px) e candidatos de capa `cover-85/90/95.jpg`, mais `fontes/_resumo.json`.
 
-Limitação conhecida: as legendas voltam **vazias**, porque o `timedtext` do YouTube exige um token. As fontes reais são a **descrição** (muitas trazem os ingredientes) e os **quadros** (texto na tela, panelas, quantidades visuais).
+Nota: o `timedtext` do YouTube devolve legenda **vazia** (exige token). Por isso a fala é transcrita localmente no passo 2; a descrição fica como fonte da lista de ingredientes e os quadros como confirmação visual.
 
-Aviso: os MP4 baixados pelo app podem trazer a faixa de áudio **dublada automaticamente em inglês** do YouTube, então o áudio local pode não ser o idioma original. Não use o áudio como referência de idioma; confie na descrição, no título e nos quadros.
+## 2. Transcrever a narração (OBRIGATÓRIO, sempre rodar)
 
-## 2. Escrever as receitas (orquestração)
+`scripts/.venv/Scripts/python.exe transcribe.py [pasta] [--model small] [--only 1,2] [--force]`
 
-Convenção: **planejar com Opus** (conferir as 12 fontes, decidir categorias e critérios) e **dividir os vídeos em grupos de 4, um subagente Sonnet por grupo**, em paralelo. Cada subagente lê `fontes/NN.json`, olha os quadros (ferramenta de leitura de imagens) e grava `receitas/NN.json`. Depois o orquestrador valida os JSONs e as imagens e corrige o que faltar.
+- Roda faster-whisper na CPU (int8), modelo `small` (baixa em `scripts/whisper-models/`). Custo: cerca de 0,6x o tempo real, ~1 h para 12 vídeos de ~8 min. **Rode em segundo plano** (`run_in_background`) e acompanhe o log; já transcritos são pulados (use `--force` para refazer).
+- Saída: `transcricoes/NN.txt` (`[mm:ss] texto`), `transcricoes/NN.json` (idioma, segmentos) e `fontes/NN.json` ganha `transcript`, `transcriptSource` (`whisper-small`) e `transcriptLang`.
+- A tag de idioma das faixas de áudio mente: faixas que parecem dubladas (`eng`) eram, na prática, português. O script escolhe a faixa não-inglesa se houver e detecta o idioma pelo próprio áudio.
+- Vídeos só com música terminam como **`sem-fala`**: transcript vazio e `transcriptSource` = `whisper-<modelo>:sem-fala`. A guarda (`speech_verdict`) descarta o texto quando o VAD quase não deixa fala, o idioma tem `language_probability < 0.6` ou o texto é curto/repetitivo (alucinação do Whisper em música). Para esses vídeos a receita sai só de descrição + quadros, com as estimativas declaradas em `observacoes`.
+- Só avance para o passo 3 quando todos os vídeos tiverem `transcricoes/NN.txt`.
 
-Dê a cada subagente a lista de números, as regras abaixo e este esquema exato (um arquivo por vídeo, caminhos de imagem relativos à pasta do livro):
+## 3. Escrever as receitas (orquestração)
+
+Convenção: **planejar com Opus** (conferir as fontes, decidir categorias e critérios) e **executar com Sonnet**: dividir os vídeos em grupos de 4, um subagente Sonnet por grupo, em paralelo. Cada subagente lê `fontes/NN.json` e `transcricoes/NN.txt`, olha os quadros (ferramenta de leitura de imagens) e grava `receitas/NN.json`. Depois o orquestrador valida os JSONs e as imagens e corrige o que faltar.
+
+Hierarquia das fontes:
+- **Transcrição = fonte primária** de quantidades, temperaturas, tempos e ordem dos passos.
+- **Descrição** = lista de ingredientes (nomes e medidas escritas).
+- **Quadros** = confirmação visual (texto na tela, formas, aparência do ponto).
+- Se o Whisper parecer ter ouvido errado (nome estranho, número absurdo), confronte com descrição e quadros antes de usar.
+
+Esquema exato (um arquivo por vídeo, caminhos de imagem relativos à pasta do livro):
 
 ```json
 { "n": 1, "id": "<id do video>", "url": "https://www.youtube.com/watch?v=<id>",
@@ -45,35 +56,35 @@ Dê a cada subagente a lista de números, as regras abaixo e este esquema exato 
   "grupos": [ { "titulo": "Massa", "ingredientes": ["2 ovos", "1 xícara (240 ml) de açúcar"] } ],
   "passos": [ { "titulo": "Preparo da massa", "itens": ["Passo 1...", "Passo 2..."] } ],
   "dicas": ["..."],
-  "imagemCapa": "frames/NN/hero.jpg",
-  "capaPosicao": "50% 60%",
+  "imagemCapa": "frames/NN/hero.jpg", "capaPosicao": "50% 60%",
   "imagensPassos": ["frames/NN/f02.jpg", "frames/NN/f08.jpg", "frames/NN/f12.jpg"],
-  "observacoes": "estimativas e incertezas declaradas" }
+  "observacoes": "só o que continua estimado" }
 ```
 
 Regras de escrita:
-- Fiel ao vídeo: ingredientes e etapas vêm da descrição e dos quadros; não invente etapas ou ingredientes.
-- Português do Brasil, com medidas brasileiras (xícara de chá 240 ml, colher de sopa 15 ml, gramas, ml, °C). Converta medidas estrangeiras (cups, oz, °F).
-- Texto com palavras próprias (nada de copiar a descrição ou a legenda). Passos curtos, no imperativo, um por item.
-- Quantidade, tempo ou temperatura **estimados** (não ditos no vídeo ou na descrição) devem ser declarados em `observacoes`; sem estimativas, `observacoes` fica `""`.
-- Capa (foto de abertura): só o **doce pronto** (inteiro ou uma fatia), nítido e bem iluminado; nunca rosto/corpo do apresentador como assunto, legenda queimada nem texto grande (mãos discretas são aceitas). Varra os **últimos 40% do vídeo a cada 4 s** (mais os primeiros ~40 s, onde há `teaser` do doce) com ffmpeg em resolução cheia para `frames/NN/hero/` (nomes `tSSSS.jpg`), olhe em contact sheets (`tile`) e depois em tamanho real; se o melhor quadro tiver rosto ou legenda na borda, **recorte** com ffmpeg (`crop`, mantendo ≥1280 px de largura quando o vídeo permitir). Salve como `frames/NN/hero.jpg` e use `"imagemCapa": "frames/NN/hero.jpg"`. Opcional `"capaPosicao": "50% 70%"` (CSS `object-position`): o x centraliza o doce no mosaico da capa do livro, o y no recorte da foto de abertura.
-- Não apague marcas d'água nem logos dos canais (sem `delogo`): o crédito de cada vídeo fica visível.
-- `imagensPassos`: exatamente 3 quadros distintos, em ordem (preparo, montagem/cocção, finalização), nítidos, mostrando a comida (sem rosto como assunto nem legenda grande), sem a capa repetida.
-- Validar antes de encerrar: JSON válido (`node -e "JSON.parse(require('fs').readFileSync('receitas/NN.json','utf8'))"`), todos os campos preenchidos, 3 imagens de passo, e todos os caminhos de imagem existindo.
+- Fiel ao vídeo: nada de etapas ou ingredientes inventados.
+- Português do Brasil, medidas brasileiras (xícara de chá 240 ml, colher de sopa 15 ml, g, ml, °C); converta cups, oz, °F.
+- Texto com palavras próprias (não copie descrição nem transcrição). Passos curtos, no imperativo, um por item.
+- `observacoes` lista **apenas o que continua estimado** (não dito na fala nem na descrição); sem estimativas, `""`.
+- Capa: só o doce pronto, nítido; nunca rosto/legenda grande. Varra os últimos 40% do vídeo (a cada 4 s) e os primeiros ~40 s com ffmpeg em resolução cheia para `frames/NN/hero/`, confira em contact sheets e salve `frames/NN/hero.jpg` (recorte com `crop` se preciso, mantendo ≥1280 px de largura quando possível). `capaPosicao` é um `object-position` CSS. Não apague marcas d'água.
+- `imagensPassos`: exatamente 3 quadros distintos (preparo, montagem/cocção, finalização), nítidos, sem rosto como assunto, sem repetir a capa.
+- Validar: JSON válido, campos preenchidos, 3 imagens de passo, todos os caminhos existindo.
 
-## 3. Gerar os PDFs
+## 4. Gerar os PDFs (design Confeitaria, padrão)
 
-`node build-ebooks.mjs [pasta] [--title "As Melhores Sobremesas do YouTube"] [--subtitle "..."] [--only 1,2]`
+`node build-ebooks.mjs [pasta] [--title "..."] [--subtitle "..."] [--only 1,2] [--nome livro-completo]`
 
-Lê `receitas/*.json` e grava em `<pasta>/ebooks/`:
-- `livro-completo.pdf`: capa (mosaico das 6 fotos mais apetitosas: liste os números das receitas em `ebooks/capa.json`, ex. `[2, 7, 11, 9, 6, 10]`; sem o arquivo, as 6 primeiras do livro), introdução, sumário por categoria **com números de página exatos**, receitas ordenadas por categoria e nome, créditos (canal e link de cada vídeo); rodapé numerado;
-- `livro-completo.html`: versão autocontida (imagens em base64) para pré-visualizar no navegador;
-- `receitas/NN-<slug>.pdf`: um PDF por receita, mesmo layout com faixa de cabeçalho do livro (NN = número do vídeo).
+Design **Confeitaria**: fundo creme, títulos em letra cursiva dourada (Great Vibes), texto em Cormorant Garamond e corpo sans, aquarela na capa e no sumário. Fontes OFL e imagens ficam em `assets/` (embutidas em base64, sem download). Lê `receitas/*.json` e `ebooks/capa.json` (objeto com `titulo`, `subtitulo`, `chamada`, `rodape` e `receitas` = números do mosaico; ou array simples) e grava em `<pasta>/ebooks/`:
+- `<nome>.pdf` (padrão `livro-completo.pdf`): capa, introdução (diz que as receitas vêm da descrição, dos quadros e da transcrição), sumário por categoria com **números de página exatos**, receitas por categoria e nome (2 páginas cada), créditos; rodapé numerado;
+- `<nome>.html`: versão autocontida para o navegador;
+- `receitas/NN-<slug>.pdf`: um PDF por receita, com cabeçalho do livro.
 
-Como funciona: cada seção vira um PDF separado no chromium (A4), as páginas são contadas e unidas com `pdf-lib`; o sumário é renderizado depois que as páginas de cada receita são conhecidas e o rodapé é carimbado no fim. Receitas longas tentam 4 níveis de densidade (foto menor, texto mais compacto) até caber em 2 páginas. Fontes: Playfair Display se instalada, senão Georgia (serifa) e Segoe UI/Arial (corpo); sem download de fontes. Os links são clicáveis. Imagem ausente gera aviso `AVISO: imagem nao encontrada` e a receita sai sem ela.
+Cada seção vira PDF no chromium, as páginas são contadas e unidas com `pdf-lib`. Receitas longas tentam 4 níveis de densidade (foto de abertura menor) até caber em 2 páginas; confira `estrutura.receitas` no JSON impresso (`p.N (2 pag)`). `--nome` serve quando o leitor de PDF está com `livro-completo.pdf` aberto (erro EBUSY): grave com outro nome.
 
-## 4. Conferência visual
+Design alternativo: `scripts/build-ebooks.classico.mjs` (visual antigo, mosaico de 6 fotos na capa, mesmos argumentos, sem `--nome`). `build-ebooks.antigo.mjs` é cópia de segurança; não usar.
 
-`python preview-pdf.py ebooks/livro-completo.pdf ebooks/preview 1,3,4-5 --zoom 1.2` gera PNGs (`ebooks/preview/livro-completo-pNN.png`) e imprime o total de páginas. Abra com a ferramenta de leitura de imagens e confira: capa, sumário (a página indicada abre a receita certa), pelo menos 2 receitas (imagens inteiras e sem corte estranho, acentos corretos, ingredientes sem quebra feia, títulos não órfãos), créditos em 1 página. Ajustes de layout ficam no CSS dentro de `build-ebooks.mjs`; ajustes de conteúdo, no `receitas/NN.json` (depois rode o build de novo; leva cerca de 15 s).
+## 5. Conferência visual
 
-Regra de commit: `livro-de-receitas/frames/`, `videos/` e `*.zip` estão no `.gitignore`; os PDFs de `ebooks/` podem ser versionados ou ignorados conforme a necessidade.
+`scripts/.venv/Scripts/python.exe preview-pdf.py ebooks/<nome>.pdf ebooks/preview 1,3,4-5 --zoom 1.1` gera `ebooks/preview/<nome>-pNN.png` e imprime o total de páginas. Abra com a ferramenta de leitura de imagens: capa, sumário (a página indicada abre a receita certa), pelo menos 2 receitas (imagens sem corte estranho, acentos corretos, sem títulos órfãos), créditos em 1 página. Layout: CSS dentro de `build-ebooks.mjs`; conteúdo: `receitas/NN.json`, depois rode o build de novo (~25 s).
+
+Commit: `livro-de-receitas/frames/`, `videos/` e `*.zip` estão no `.gitignore`; `transcricoes/` e `ebooks/` podem ser versionados conforme a necessidade.

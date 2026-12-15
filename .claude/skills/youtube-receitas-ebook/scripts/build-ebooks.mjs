@@ -3,7 +3,7 @@
 //   ebooks/livro-completo.html     versao HTML autocontida (imagens em base64) para pre-visualizar
 //   ebooks/receitas/NN-<slug>.pdf  um PDF por receita (mesmo layout + cabecalho com o titulo do livro)
 //   Para conferir visualmente: python preview-pdf.py <pdf> <pasta> (PyMuPDF)
-// Uso: node build-ebooks.mjs [pastaDoLivro] [--title "Titulo do livro"] [--subtitle "..."] [--only 1,2]
+// Uso: node build-ebooks.mjs [pastaDoLivro] [--title "Titulo do livro"] [--subtitle "..."] [--only 1,2] [--nome livro-completo]
 //   pastaDoLivro  padrao: <projeto>/livro-de-receitas
 // Estrategia: cada secao (capa, intro, sumario, cada receita, creditos) e impressa em PDF separado pelo
 // chromium; as paginas de cada PDF sao contadas e tudo e unido com pdf-lib. Assim o sumario tem numeros
@@ -22,12 +22,13 @@ const { launch } = await import(toUrl(path.join(PROJECT_ROOT, '.claude/skills/yo
 // ---------- argumentos ----------
 const args = process.argv.slice(2);
 let book = path.join(PROJECT_ROOT, 'livro-de-receitas');
-let title = 'As Melhores Sobremesas do YouTube';
-let subtitle = null, only = null;
+let title = null; // padrao: "titulo" de ebooks/capa.json, senao 'As Melhores Sobremesas do YouTube'
+let subtitle = null, only = null, outName = 'livro-completo'; // --nome <base>: grava <base>.pdf/.html (ex.: se livro-completo.pdf estiver aberto no leitor)
 for (let i = 0; i < args.length; i++) {
   const a = args[i];
   if (a === '--title') title = args[++i];
   else if (a === '--subtitle') subtitle = args[++i];
+  else if (a === '--nome') outName = args[++i];
   else if (a === '--only') only = args[++i].split(',').map(Number);
   else book = path.resolve(a);
 }
@@ -43,7 +44,26 @@ const recipes = fs.readdirSync(recDir).filter(f => /^\d+\.json$/.test(f)).sort()
   .map(f => JSON.parse(fs.readFileSync(path.join(recDir, f), 'utf8')))
   .filter(r => !only || only.includes(r.n));
 if (!recipes.length) throw new Error('nenhuma receita encontrada em ' + recDir);
-subtitle ??= `${recipes.length} receitas dos vídeos mais vistos`;
+// ebooks/capa.json: array de numeros (mosaico antigo) ou objeto
+//   { "receitas": [...], "titulo": "...", "subtitulo": "...", "chamada": "Livro de receitas", "rodape": "Doces · Bolos · Sobremesas" }
+const capaFile = path.join(book, 'ebooks', 'capa.json');
+const capaCfg = (() => { if (!fs.existsSync(capaFile)) return {}; const j = JSON.parse(fs.readFileSync(capaFile, 'utf8')); return Array.isArray(j) ? { receitas: j } : j; })();
+title ??= capaCfg.titulo || 'As Melhores Sobremesas do YouTube';
+subtitle ??= capaCfg.subtitulo || `${recipes.length} receitas dos vídeos mais vistos`;
+const kicker = capaCfg.chamada || 'Livro de receitas';
+const rodape = capaCfg.rodape || 'Doces · Bolos · Sobremesas';
+
+// ---------- assets do design (pasta ../assets): fontes OFL embutidas, arte da capa e ilustracao ----------
+const ASSETS = path.join(here, '..', 'assets');
+const asset = (f, mime) => { const p = path.join(ASSETS, f); return fs.existsSync(p) ? `data:${mime};base64,${fs.readFileSync(p).toString('base64')}` : null; };
+const fontFace = (fam, f, extra = '') => { const u = asset(f, 'font/ttf'); return u ? `@font-face{font-family:"${fam}";src:url(${u}) format("truetype");${extra}}` : ''; };
+const FONT_CSS = fontFace('Great Vibes', 'GreatVibes-Regular.ttf')
+  + fontFace('Cormorant Garamond', 'CormorantGaramond.ttf', 'font-weight:300 700;')
+  + fontFace('Cormorant Garamond', 'CormorantGaramond-Italic.ttf', 'font-style:italic;font-weight:300 700;');
+const ARTE_CAPA = asset('capa-arte.jpg', 'image/jpeg');
+const ILUSTRACAO = asset('ilustracao.png', 'image/png');
+// ornamento (batedor) usado sob os titulos das paginas
+const ORN = `<div class="orn"><svg viewBox="-128 -40 250 80" width="34mm" height="10.9mm"><g transform="rotate(-4)"><rect x="10" y="-11" width="105" height="22" rx="11" fill="#d9b27c" stroke="#9a7246" stroke-width="1.5"/><rect x="-6" y="-8" width="20" height="16" rx="3" fill="#d4d6d8" stroke="#8c8f92" stroke-width="1.2"/><g fill="none" stroke="#868b90" stroke-width="2.6" stroke-linecap="round"><path d="M-4 0 C-40 -34 -115 -30 -118 0 C-115 30 -40 34 -4 0"/><path d="M-4 0 C-40 -20 -112 -18 -114 0 C-112 18 -40 20 -4 0"/><path d="M-4 0 C-40 -7 -108 -6 -110 0 C-108 6 -40 7 -4 0"/></g></g></svg></div>`;
 
 const imgCache = new Map();
 function img(rel) {
@@ -62,57 +82,59 @@ const cmp = (a, b) => a.localeCompare(b, 'pt-BR', { sensitivity: 'base' });
 const ordered = [...recipes].sort((a, b) => cmp(a.categoria, b.categoria) || cmp(a.nome, b.nome));
 
 // ---------- CSS ----------
-const CSS = `
+const CSS = FONT_CSS + `
 @page { size: A4; margin: 0; }
-:root { --cream:#fbf5ea; --cream2:#f3e9d6; --line:#e3d3b8; --ink:#3a2316; --muted:#7d6553; --accent:#b4532c; --accent2:#8f3d1d; }
+:root { --cream:#f6efdc; --cream2:#efe4c8; --paper:#fbf6ea; --line:#e2d3b2; --ink:#4a3725; --muted:#8a755c; --accent:#a98140; --accent2:#87642f;
+  --rose:#e29ea7; --rose2:#f7e4e1; --script:"Great Vibes","Brush Script MT",cursive; --serif:"Cormorant Garamond",Georgia,"Times New Roman",serif; }
 * { box-sizing: border-box; }
 html { background: var(--cream); -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 body { margin: 0; background: var(--cream); color: var(--ink); font: 10pt/1.5 "Segoe UI","Helvetica Neue",Arial,sans-serif; }
-h1,h2,h3,.serif { font-family: "Playfair Display", Georgia, "Times New Roman", serif; font-weight: 700; color: var(--ink); margin: 0; }
+h1,h2,h3,.serif { font-family: var(--serif); font-weight: 600; color: var(--ink); margin: 0; }
 a { color: var(--accent2); text-decoration: none; }
 .sec { break-before: page; display: flow-root; }
 .sec:first-child { break-before: auto; }
 /* margem simulada: o chromium recorta o conteudo na area da margem do @page, entao a pagina usa margin 0
-   (permite sangrar a foto da capa e pintar o fundo creme) e o padding se repete em cada pagina via clone */
-.flow { padding: 15mm 15mm 19mm; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+   (permite sangrar a arte da capa e pintar o fundo creme) e o padding se repete em cada pagina via clone */
+.flow { padding: 15mm 16mm 19mm; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 
 /* capa */
-.cover { height: 297mm; position: relative; overflow: hidden; background: var(--cream); }
-.mosaic { display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(2, 78mm); gap: 2mm; }
-.mosaic div { background-size: cover; background-position: center; }
-.cover .band { height: 3mm; background: var(--accent); }
-.cover .titlebox { padding: 20mm 22mm 0; text-align: center; }
-.cover .kicker { letter-spacing: .32em; text-transform: uppercase; font-size: 9pt; color: var(--accent); }
-.cover h1 { font-size: 42pt; line-height: 1.08; margin: 7mm 0 6mm; }
-.cover .rule { width: 36mm; height: 2px; background: var(--accent); margin: 0 auto 6mm; }
-.cover .sub { font-family: Georgia, serif; font-style: italic; font-size: 15pt; color: var(--muted); }
-.cover .foot { position: absolute; left: 0; right: 0; bottom: 14mm; text-align: center; font-size: 8.5pt; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+.cover { height: 297mm; position: relative; overflow: hidden; background-color: var(--cream); background-size: 100% 100%; text-align: center; color: var(--accent); }
+.cover .kicker { position: absolute; left: 0; right: 0; top: 36mm; font: 600 13pt var(--serif); letter-spacing: .42em; text-transform: uppercase; padding-left: .42em; }
+.cover .kline { position: absolute; left: 0; right: 0; top: 48.2mm; display: flex; align-items: center; justify-content: center; gap: 3mm; }
+.cover .kline i { width: 20mm; height: 0; border-top: .35mm solid var(--accent); opacity: .8; }
+.cover .kline b { width: 2.3mm; height: 2.3mm; background: var(--accent); transform: rotate(45deg); }
+.cover .tbox { position: absolute; left: 14mm; right: 14mm; top: 54mm; height: 76mm; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; }
+.cover h1 { font-family: var(--script); font-weight: 400; line-height: 1; color: var(--accent); margin: 0 0 7mm; text-wrap: balance; }
+.cover .sub { font: italic 500 27pt/1.12 var(--serif); color: var(--accent2); max-width: 125mm; text-wrap: balance; }
+.cover .foot { position: absolute; left: 0; right: 0; bottom: 11mm; font: 600 10pt var(--serif); letter-spacing: .38em; text-transform: uppercase; padding-left: .38em; opacity: .9; }
+.cover .foot .arc { display: block; width: 20mm; height: 3mm; margin: 0 auto 3mm; border-top: .3mm solid var(--accent); border-radius: 50% 50% 0 0; opacity: .8; }
 
 /* paginas de texto (introducao, sumario, creditos) */
-.eyebrow { font-size: 8.5pt; letter-spacing: .28em; text-transform: uppercase; color: var(--accent); margin-bottom: 3mm; }
-.page-title { font-size: 28pt; line-height: 1.1; margin-bottom: 4mm; }
-.page-rule { width: 28mm; height: 2px; background: var(--accent); margin-bottom: 7mm; }
-.intro p { font-size: 11pt; line-height: 1.7; margin: 0 0 4.5mm; max-width: 150mm; }
-.intro p.lead { font-family: Georgia, serif; font-size: 14pt; line-height: 1.55; color: var(--accent2); font-style: italic; }
-.intro .medidas { margin-top: 8mm; }
+.eyebrow { font: 600 10pt var(--serif); letter-spacing: .34em; text-transform: uppercase; color: var(--accent); text-align: center; margin-bottom: 1mm; }
+.page-title { font-family: var(--script); font-weight: 400; font-size: 50pt; line-height: 1.05; color: var(--accent); text-align: center; margin: 0; }
+.orn { text-align: center; margin: 0 0 7mm; line-height: 0; }
+.intro p { font-size: 10.8pt; line-height: 1.7; margin: 0 0 4.2mm; }
+.intro p.lead { font: italic 500 16pt/1.45 var(--serif); color: var(--accent2); text-align: center; margin: 0 6mm 6mm; }
+.intro .medidas { margin-top: 7mm; }
 .intro .mgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3mm; }
-.intro .mgrid div { background: var(--cream2); padding: 3mm 4mm; font-size: 10pt; border-radius: 1.5mm; }
-.intro .mgrid b { display: block; font-size: 7.5pt; letter-spacing: .12em; text-transform: uppercase; color: var(--accent); margin-bottom: .5mm; }
-.h-sec { break-after: avoid; }
-.intro .note { margin-top: 8mm; padding: 5mm 6mm; background: var(--cream2); border-left: 3px solid var(--accent); font-size: 9.5pt; line-height: 1.6; }
-.toc-cat { font-family: Georgia, serif; font-size: 13pt; font-weight: 700; color: var(--accent); margin: 7mm 0 2.5mm; padding-bottom: 1.5mm; border-bottom: 1px solid var(--line); break-after: avoid; }
+.intro .mgrid div { background: var(--paper); border: 1px solid var(--line); padding: 3mm 4mm; font-size: 10pt; border-radius: 2.5mm; }
+.intro .mgrid b { display: block; font: 700 8pt var(--serif); letter-spacing: .14em; text-transform: uppercase; color: var(--accent); margin-bottom: .5mm; }
+.intro .note { margin-top: 7mm; padding: 5mm 6mm; background: var(--rose2); border-left: 3px solid var(--rose); border-radius: 0 2.5mm 2.5mm 0; font-size: 9.5pt; line-height: 1.6; }
+.toc-cat { font: italic 600 17pt var(--serif); color: var(--accent2); margin: 7mm 0 2mm; padding-bottom: 1mm; border-bottom: 1px solid var(--line); break-after: avoid; }
 .toc-cat:first-of-type { margin-top: 0; }
 .toc-item { display: flex; align-items: baseline; gap: 2mm; padding: 1.3mm 0; font-size: 10.5pt; break-inside: avoid; }
 .toc-item .nm { flex: 0 1 auto; color: var(--ink); }
-.toc-item .by { font-size: 8.5pt; color: var(--muted); white-space: nowrap; }
-.toc-item .dots { flex: 1 1 auto; border-bottom: 1.5px dotted #c9b496; transform: translateY(-2px); min-width: 8mm; }
-.toc-item .pg { font-family: Georgia, serif; font-weight: 700; color: var(--accent2); min-width: 7mm; text-align: right; }
+.toc-item .by { font: italic 500 10pt var(--serif); color: var(--muted); white-space: nowrap; }
+.toc-item .dots { flex: 1 1 auto; border-bottom: 1.5px dotted #cdb88f; transform: translateY(-2px); min-width: 8mm; }
+.toc-item .pg { font: 700 12pt var(--serif); color: var(--accent); min-width: 7mm; text-align: right; }
+.vinheta { margin-top: 5mm; text-align: center; break-inside: avoid; }
+.vinheta img { width: 74mm; }
 .credits table { width: 100%; border-collapse: collapse; font-size: 8.4pt; }
 .credits .by { font-size: 8pt; color: var(--muted); }
 .credits th { text-align: left; font-size: 7.5pt; letter-spacing: .14em; text-transform: uppercase; color: var(--accent); padding: 0 2mm 2mm 0; border-bottom: 1.5px solid var(--accent); }
 .credits td { padding: 1.5mm 2mm 1.5mm 0; line-height: 1.4; border-bottom: 1px solid var(--line); vertical-align: top; }
 .credits tr { break-inside: avoid; }
-.credits td.n { font-family: Georgia, serif; color: var(--accent2); font-weight: 700; width: 7mm; }
+.credits td.n { font: 700 12pt var(--serif); color: var(--accent); width: 7mm; }
 .credits a.u { font-size: 8pt; word-break: break-all; }
 .credits .legal { margin-top: 5mm; font-size: 8.5pt; color: var(--muted); line-height: 1.6; }
 
@@ -121,8 +143,8 @@ a { color: var(--accent2); text-decoration: none; }
 .d2 .strip .row div, .d3 .strip .row div { height: 28mm; }
 .d2 .steps li, .d3 .steps li { font-size: 9.1pt; line-height: 1.42; padding-bottom: 2mm; }
 .d2 .ing li, .d3 .ing li { font-size: 8.6pt; padding-bottom: 1mm; }
-.d2 .resumo, .d3 .resumo { font-size: 10pt; line-height: 1.5; margin-bottom: 5mm; }
-.d2 .r-title, .d3 .r-title { font-size: 21pt; }
+.d2 .resumo, .d3 .resumo { font-size: 12pt; line-height: 1.45; margin-bottom: 5mm; }
+.d2 .r-title, .d3 .r-title { font-size: 25pt; }
 .d3 .steps li { font-size: 8.7pt; padding-bottom: 1.5mm; }
 .d3 .dicas li { font-size: 8.6pt; margin-bottom: 1mm; }
 .d3 .strip .row div { height: 24mm; }
@@ -130,47 +152,49 @@ a { color: var(--accent2); text-decoration: none; }
 .d2 .notas, .d3 .notas { font-size: 7.4pt; }
 
 /* receita */
-.hdr { height: 11mm; background: var(--ink); color: var(--cream); display: flex; align-items: center; justify-content: space-between; padding: 0 15mm; font-size: 8pt; letter-spacing: .16em; text-transform: uppercase; }
-.hdr b { font-family: Georgia, serif; letter-spacing: .06em; text-transform: none; font-size: 9.5pt; font-weight: 700; }
-.hero { height: 86mm; position: relative; overflow: hidden; background: var(--cream2); }
+.hdr { height: 12mm; margin: 0 16mm; border-bottom: 1px solid var(--line); color: var(--muted); display: flex; align-items: center; justify-content: space-between; font: 600 8.5pt var(--serif); letter-spacing: .2em; text-transform: uppercase; }
+.hdr b { font: italic 600 12pt var(--serif); letter-spacing: .02em; text-transform: none; color: var(--accent); }
+.hero { margin: 12mm 16mm 0; border-radius: 3mm; position: relative; overflow: hidden; background: var(--cream2); box-shadow: 0 0 0 .3mm var(--line); }
+.hdr + .hero { margin-top: 6mm; }
 .hero img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.hero .chip { position: absolute; left: 15mm; bottom: 0; background: var(--accent); color: #fff; font-size: 8pt; letter-spacing: .2em; text-transform: uppercase; padding: 2mm 5mm; }
-.r-title { font-size: 24pt; line-height: 1.12; margin: 0 0 4mm; }
+.hero .chip { position: absolute; left: 5mm; bottom: 5mm; background: var(--cream); color: var(--accent2); font: 700 9pt var(--serif); letter-spacing: .24em; text-transform: uppercase; padding: 1.6mm 5mm 1.4mm; border-radius: 10mm; box-shadow: 0 0 0 .3mm var(--accent); }
+.recipe .flow { padding-top: 9mm; }
+.r-title { font-size: 30pt; line-height: 1.05; margin: 0 0 4mm; }
 .meta { display: grid; grid-template-columns: 1.15fr .8fr 1.35fr .7fr; border-top: 1.5px solid var(--accent); border-bottom: 1px solid var(--line); margin-bottom: 5mm; break-inside: avoid; }
 .meta > div { padding: 2.2mm 3mm 2.4mm 0; }
 .meta > div + div { padding-left: 3mm; border-left: 1px solid var(--line); }
-.meta .k { font-size: 6.8pt; letter-spacing: .16em; text-transform: uppercase; color: var(--accent); }
+.meta .k { font: 700 7.8pt var(--serif); letter-spacing: .16em; text-transform: uppercase; color: var(--accent); }
 .meta .v { font-size: 8.8pt; line-height: 1.35; margin-top: .6mm; }
-.resumo { font-family: Georgia, serif; font-size: 11pt; line-height: 1.6; font-style: italic; color: #5a3d2c; margin: 0 0 6.5mm; }
+.resumo { font: italic 500 13pt/1.5 var(--serif); color: #6b5038; margin: 0 0 6mm; }
 .cols { display: grid; grid-template-columns: 60mm 1fr; gap: 9mm; align-items: start; margin-bottom: 6mm; }
-.h-sec { font-family: Georgia, serif; font-size: 14pt; font-weight: 700; color: var(--accent2); padding-bottom: 1.6mm; margin-bottom: 3mm; border-bottom: 1.5px solid var(--accent); break-after: avoid; }
-.ing { background: var(--cream2); padding: 5mm 5mm 3mm; border-radius: 1.5mm; }
+.h-sec { font-family: var(--script); font-size: 25pt; font-weight: 400; line-height: 1.15; color: var(--accent); padding-bottom: .6mm; margin-bottom: 3mm; border-bottom: 1px solid var(--line); break-after: avoid; }
+.ing { background: var(--paper); border: 1px solid var(--line); padding: 4mm 5mm 3mm; border-radius: 3mm; }
 .ing .h-sec { margin-top: 0; }
 .grp { break-inside: avoid; margin-bottom: 3.5mm; }
-.grp h4 { margin: 0 0 1.4mm; font-size: 7.6pt; letter-spacing: .16em; text-transform: uppercase; color: var(--accent); font-weight: 700; break-after: avoid; }
+.grp h4 { margin: 0 0 1.4mm; font: 700 8.6pt var(--serif); letter-spacing: .16em; text-transform: uppercase; color: var(--accent2); break-after: avoid; }
 .ing ul { list-style: none; padding: 0; margin: 0; }
 .ing li { position: relative; padding: 0 0 1.4mm 4mm; font-size: 9pt; line-height: 1.4; break-inside: avoid; }
-.ing li::before { content: ""; position: absolute; left: 0; top: 1.9mm; width: 1.5mm; height: 1.5mm; border-radius: 50%; background: var(--accent); }
+.ing li::before { content: ""; position: absolute; left: 0; top: 1.9mm; width: 1.6mm; height: 1.6mm; border-radius: 50%; background: var(--rose); }
 .steps { counter-reset: passo; }
 .steps .grp { break-inside: auto; margin-bottom: 3mm; }
-.steps .grp h4 { color: var(--accent2); font-size: 8pt; margin-bottom: 2mm; }
+.steps .grp h4 { margin-bottom: 2mm; }
 .steps ol { list-style: none; padding: 0; margin: 0; }
 .steps li { counter-increment: passo; position: relative; padding: 0 0 2.6mm 8.5mm; font-size: 9.6pt; line-height: 1.5; break-inside: avoid; }
-.steps li::before { content: counter(passo); position: absolute; left: 0; top: .2mm; width: 5.6mm; height: 5.6mm; border-radius: 50%; background: var(--accent); color: #fff; font: 700 8pt/5.6mm Georgia, serif; text-align: center; }
+.steps li::before { content: counter(passo); position: absolute; left: 0; top: .1mm; width: 5.6mm; height: 5.6mm; border-radius: 50%; border: .3mm solid var(--accent); background: var(--paper); color: var(--accent2); font: 700 9pt/5.2mm var(--serif); text-align: center; }
 .strip { break-inside: avoid; margin: 1mm 0 6mm; }
 .strip .row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3mm; }
-.strip .row div { height: 40mm; border-radius: 1.5mm; background-size: cover; background-position: center; }
-.strip .cap { font-size: 7pt; letter-spacing: .16em; text-transform: uppercase; color: var(--muted); margin-bottom: 2mm; }
-.dicas { background: #f6e6cf; border-left: 3px solid var(--accent); padding: 4mm 5mm 2.5mm; margin-bottom: 5mm; break-inside: avoid; }
-.dicas .h-sec { font-size: 12pt; border: 0; padding: 0; margin-bottom: 2mm; }
+.strip .row div { height: 40mm; border-radius: 2.5mm; background-size: cover; background-position: center; box-shadow: 0 0 0 .3mm var(--line); }
+.strip .cap { font: 600 9pt var(--serif); letter-spacing: .2em; text-transform: uppercase; color: var(--accent); margin-bottom: 2mm; }
+.dicas { background: var(--rose2); border-left: 3px solid var(--rose); border-radius: 0 3mm 3mm 0; padding: 3mm 5mm 2.5mm; margin-bottom: 5mm; break-inside: avoid; }
+.dicas .h-sec { font-size: 22pt; border: 0; padding: 0; margin-bottom: 1mm; }
 .dicas ul { margin: 0; padding-left: 4.5mm; }
 .dicas li { font-size: 9.2pt; line-height: 1.5; margin-bottom: 1.6mm; }
-.dicas li::marker { color: var(--accent); }
-.fonte { border: 1px solid var(--line); padding: 3mm 4mm; font-size: 8.2pt; line-height: 1.5; margin-bottom: 4mm; break-inside: avoid; background: #fffaf0; }
-.fonte b { font-size: 6.8pt; letter-spacing: .18em; text-transform: uppercase; color: var(--accent); display: block; margin-bottom: 1mm; }
+.dicas li::marker { color: var(--rose); }
+.fonte { border: 1px solid var(--line); border-radius: 2.5mm; padding: 3mm 4mm; font-size: 8.2pt; line-height: 1.5; margin-bottom: 4mm; break-inside: avoid; background: var(--paper); }
+.fonte b { font: 700 8pt var(--serif); letter-spacing: .18em; text-transform: uppercase; color: var(--accent); display: block; margin-bottom: 1mm; }
 .fonte .u { word-break: break-all; }
-.notas { border: 1px dashed #c6b194; padding: 3mm 4mm; font-size: 7.8pt; line-height: 1.5; color: var(--muted); break-inside: avoid; }
-.notas b { font-size: 6.8pt; letter-spacing: .18em; text-transform: uppercase; display: block; margin-bottom: 1mm; color: var(--muted); }
+.notas { border: 1px dashed #cdb88f; border-radius: 2.5mm; padding: 3mm 4mm; font-size: 7.8pt; line-height: 1.5; color: var(--muted); break-inside: avoid; }
+.notas b { font: 700 8pt var(--serif); letter-spacing: .18em; text-transform: uppercase; display: block; margin-bottom: 1mm; color: var(--muted); }
 `;
 
 const doc = (body, extra = '') => `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>${esc(title)}</title><style>${CSS}${extra}</style></head><body>${body}</body></html>`;
@@ -180,45 +204,38 @@ const HERO_MM = [86, 72, 58, 46]; // indice = nivel de densidade (classes .d0 a 
 
 // ---------- secoes ----------
 function coverHtml() {
-  // mosaico: as receitas listadas em <livro>/ebooks/capa.json (array de numeros, ou {"receitas":[...]}); sem o arquivo, as 6 primeiras do livro
-  const capaFile = path.join(book, 'ebooks', 'capa.json');
-  let wanted = [];
-  if (fs.existsSync(capaFile)) {
-    const j = JSON.parse(fs.readFileSync(capaFile, 'utf8'));
-    wanted = (Array.isArray(j) ? j : j.receitas || []).map(Number);
-  }
-  let picked = wanted.map(n => ordered.find(r => r.n === n)).filter(Boolean);
-  for (const r of ordered) if (picked.length < 6 && !picked.includes(r)) picked.push(r);
-  // capaPosicao (CSS object-position, ex.: "50% 70%") foca o doce: o x vale para o mosaico (recorte lateral), o y para a foto de abertura (recorte vertical)
-  const tiles = picked.slice(0, 6).map(r => `<div style="background-image:url(${img(r.imagemCapa) || ''});background-position:${esc(r.capaPosicao || 'center')}"></div>`).join('');
-  return `<section class="sec cover"><div class="mosaic">${tiles}</div><div class="band"></div>
-    <div class="titlebox"><div class="kicker">Livro de receitas</div><h1>${esc(title)}</h1><div class="rule"></div><div class="sub">${esc(subtitle)}</div></div>
-    <div class="foot">Receitas adaptadas de vídeos do YouTube</div></section>`;
+  // capa no estilo "livro de receitas ilustrado": fundo creme com ilustracao em aquarela (assets/capa-arte.jpg),
+  // titulo em letra cursiva dourada e subtitulo em serifa italica; textos vem de --title/--subtitle ou de ebooks/capa.json
+  const pt = Math.min(120, Math.round(1320 / Math.max(11, title.length)));
+  return `<section class="sec cover" style="${ARTE_CAPA ? `background-image:url(${ARTE_CAPA})` : ''}">
+    <div class="kicker">${esc(kicker)}</div><div class="kline"><i></i><b></b><i></i></div>
+    <div class="tbox"><h1 style="font-size:${pt}pt">${esc(title)}</h1><div class="sub">${esc(subtitle)}</div></div>
+    <div class="foot"><span class="arc"></span>${esc(rodape)}</div></section>`;
 }
 
 function introHtml() {
   const canais = [...new Set(ordered.map(r => r.canal))];
-  return `<section class="sec intro"><div class="flow"><div class="eyebrow">Antes de começar</div><h2 class="page-title">Introdução</h2><div class="page-rule"></div>
+  return `<section class="sec intro"><div class="flow"><div class="eyebrow">Antes de começar</div><h2 class="page-title">Introdução</h2>${ORN}
     <p class="lead">Doces que já adoçaram milhões de telas, agora na sua cozinha, com passo a passo escrito e do jeito brasileiro de medir.</p>
-    <p>Este livro reúne ${recipes.length} sobremesas escolhidas entre vídeos de receitas muito assistidos no YouTube. Cada receita foi adaptada a partir do vídeo indicado e da sua descrição: os ingredientes e os passos foram reescritos em português, com xícaras, colheres e gramas, e acompanham imagens extraídas do próprio vídeo.</p>
+    <p>Este livro reúne ${recipes.length} sobremesas escolhidas entre vídeos de receitas muito assistidos no YouTube. Cada receita foi adaptada a partir da descrição do vídeo indicado, das imagens do próprio vídeo e da transcrição da narração: os ingredientes e os passos foram reescritos em português, com xícaras, colheres e gramas, e acompanham imagens extraídas do próprio vídeo.</p>
     <p>Todo o crédito é dos criadores. Ao final de cada receita há uma caixa <b>Fonte</b> com o canal, o título do vídeo, o número de visualizações e o link para assistir ao original, e a última página do livro traz a lista completa de ${ordered.length === 1 ? 'vídeo' : 'vídeos'} e canais: ${esc(canais.join(', '))}.</p>
     <p>As receitas estão organizadas por categoria e, dentro de cada uma, em ordem alfabética. O sumário mostra a página de cada uma.</p>
     <div class="medidas"><div class="h-sec">Medidas caseiras usadas</div><div class="mgrid"><div><b>1 xícara (chá)</b>240 ml</div><div><b>1 colher de sopa</b>15 ml</div><div><b>1 colher de sobremesa</b>10 ml</div><div><b>1 colher de chá</b>5 ml</div><div><b>1 colher de café</b>2,5 ml</div><div><b>Forno médio</b>180 °C</div></div></div>
     <div class="note"><b>Sobre as quantidades.</b> Quando o vídeo não informa uma medida ou um tempo e foi preciso estimá-lo, isso vem declarado na caixa discreta <i>Notas do editor</i> da própria receita. Fornos variam: use os tempos como referência e confie no ponto do doce. Para a receita exata do autor, o vídeo original é a melhor fonte.</div></div></section>`;
 }
 
-function tocHtml(pages) {
+function tocHtml(pages, vinheta = true) {
   let out = '', cat = null;
   for (const r of ordered) {
     if (r.categoria !== cat) { cat = r.categoria; out += `<div class="toc-cat">${esc(cat)}</div>`; }
     out += `<div class="toc-item"><span class="nm">${esc(r.nome)}</span><span class="by">${esc(r.canal)}</span><span class="dots"></span><span class="pg">${pages ? pages.get(r.n) : ''}</span></div>`;
   }
-  return `<section class="sec toc"><div class="flow"><div class="eyebrow">Neste livro</div><h2 class="page-title">Sumário</h2><div class="page-rule"></div>${out}</div></section>`;
+  return `<section class="sec toc"><div class="flow"><div class="eyebrow">Neste livro</div><h2 class="page-title">Sumário</h2>${ORN}${out}${ILUSTRACAO && vinheta ? `<div class="vinheta"><img src="${ILUSTRACAO}" alt=""></div>` : ''}</div></section>`;
 }
 
 function creditsHtml() {
   const rows = ordered.map((r, i) => `<tr><td class="n">${i + 1}</td><td><b>${esc(r.nome)}</b><br>${esc(r.tituloVideo)}<br><span class="by">Canal ${esc(r.canal)} &middot; ${fmtViews(r.visualizacoes)} visualizações &middot; </span><a class="u" href="${esc(r.url)}">${esc(r.url)}</a></td></tr>`).join('');
-  return `<section class="sec credits"><div class="flow"><div class="eyebrow">Fontes</div><h2 class="page-title">Créditos</h2><div class="page-rule"></div>
+  return `<section class="sec credits"><div class="flow"><div class="eyebrow">Fontes</div><h2 class="page-title">Créditos</h2>${ORN}
     <table><tbody>${rows}</tbody></table>
     <p class="legal">As receitas deste livro foram adaptadas dos vídeos acima, com texto reescrito e imagens extraídas deles apenas para ilustrar o passo a passo. Os vídeos e suas marcas pertencem aos respectivos canais; assista aos originais e inscreva-se para apoiar os criadores. Visualizações conforme consultadas na época da elaboração do livro.</p></div></section>`;
 }
@@ -275,18 +292,18 @@ const countPages = async buf => (await PDFDocument.load(buf)).getPageCount();
 
 // carimba rodape (titulo/receita a esquerda, numero a direita); pula a capa (indice 0) quando skipFirst
 async function stamp(pdf, leftTextFor, firstNumber, skipFirst) {
-  const font = await pdf.embedFont(StandardFonts.Helvetica);
-  const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
-  const color = rgb(0.49, 0.40, 0.33), accent = rgb(0.71, 0.33, 0.17);
+  const font = await pdf.embedFont(StandardFonts.TimesRomanItalic);
+  const bold = await pdf.embedFont(StandardFonts.TimesRomanBold);
+  const color = rgb(0.54, 0.46, 0.36), accent = rgb(0.66, 0.51, 0.25);
   pdf.getPages().forEach((p, i) => {
     if (skipFirst && i === 0) return;
     const { width } = p.getSize();
     const m = 15 * 2.8346, y = 10 * 2.8346;
-    p.drawLine({ start: { x: m, y: y + 11 }, end: { x: width - m, y: y + 11 }, thickness: 0.5, color: rgb(0.89, 0.83, 0.72) });
+    p.drawLine({ start: { x: m, y: y + 11 }, end: { x: width - m, y: y + 11 }, thickness: 0.5, color: rgb(0.85, 0.77, 0.60) });
     const left = leftTextFor(i);
-    if (left) p.drawText(left, { x: m, y, size: 7.5, font, color });
+    if (left) p.drawText(left, { x: m, y, size: 8.5, font, color });
     const num = String(firstNumber + i);
-    p.drawText(num, { x: width - m - bold.widthOfTextAtSize(num, 9), y, size: 9, font: bold, color: accent });
+    p.drawText(num, { x: width - m - bold.widthOfTextAtSize(num, 10), y, size: 10, font: bold, color: accent });
   });
 }
 
@@ -301,12 +318,14 @@ const introBuf = await renderPdf(doc(introHtml()));
 const credBuf = await renderPdf(doc(creditsHtml()));
 const fixed = { cover: await countPages(coverBuf), intro: await countPages(introBuf), cred: await countPages(credBuf) };
 // 3) sumario: o numero de paginas dele nao depende dos numeros; renderiza e conta, depois renderiza de novo com as paginas
-let tocBuf = await renderPdf(doc(tocHtml(null)));
+// a ilustracao no fim do sumario so entra se couber sem criar pagina nova
+let tocBuf = await renderPdf(doc(tocHtml(null, false)));
 const tocPages = await countPages(tocBuf);
+const tocVinheta = (await countPages(await renderPdf(doc(tocHtml(null, true))))) === tocPages;
 let cursor = fixed.cover + fixed.intro + tocPages + 1; // numero da 1a pagina da 1a receita (1-based)
 const startPage = new Map();
 for (const r of ordered) { startPage.set(r.n, cursor); cursor += recPdf.get(r.n).pages; }
-tocBuf = await renderPdf(doc(tocHtml(startPage)));
+tocBuf = await renderPdf(doc(tocHtml(startPage, tocVinheta)));
 if (await countPages(tocBuf) !== tocPages) throw new Error('o sumario mudou de tamanho');
 
 // 4) livro completo (pdf-lib)
@@ -323,12 +342,12 @@ for (const r of ordered) await append(recPdf.get(r.n).buf, `${r.categoria}  |  $
 await append(credBuf, title);
 await stamp(book_, i => pageOwner[i], 1, true);
 const bookBytes = await book_.save();
-fs.writeFileSync(path.join(outDir, 'livro-completo.pdf'), bookBytes);
+fs.writeFileSync(path.join(outDir, outName + '.pdf'), bookBytes);
 
 // 5) HTML autocontido do livro completo
-const fullHtml = doc(coverHtml() + introHtml() + tocHtml(startPage) + ordered.map(r => recipeHtml(r, false, recPdf.get(r.n).level)).join('') + creditsHtml(),
-  `@media screen{ html,body{ background:#e8ddc8 } .sec{ background:var(--cream); width:210mm; min-height:297mm; margin:8mm auto; box-shadow:0 2px 14px rgba(0,0,0,.25) } }`);
-fs.writeFileSync(path.join(outDir, 'livro-completo.html'), fullHtml);
+const fullHtml = doc(coverHtml() + introHtml() + tocHtml(startPage, tocVinheta) + ordered.map(r => recipeHtml(r, false, recPdf.get(r.n).level)).join('') + creditsHtml(),
+  `@media screen{ html,body{ background:#e6dcc4 } .sec{ background:var(--cream); width:210mm; min-height:297mm; margin:8mm auto; box-shadow:0 2px 14px rgba(0,0,0,.25) } }`);
+fs.writeFileSync(path.join(outDir, outName + '.html'), fullHtml);
 
 // 6) PDFs individuais (com cabecalho do livro)
 const individual = [];
@@ -346,7 +365,7 @@ for (const r of [...recipes].sort((a, b) => a.n - b.n)) {
 await browser.close();
 
 console.log(JSON.stringify({
-  livro: { pdf: 'ebooks/livro-completo.pdf', paginas: book_.getPageCount(), kb: Math.round(bookBytes.length / 1024) },
+  livro: { pdf: `ebooks/${outName}.pdf`, paginas: book_.getPageCount(), kb: Math.round(bookBytes.length / 1024) },
   estrutura: { capa: fixed.cover, intro: fixed.intro, sumario: tocPages, creditos: fixed.cred, receitas: Object.fromEntries(ordered.map(r => [pad(r.n), `p.${startPage.get(r.n)} (${recPdf.get(r.n).pages} pag)`])) },
   individuais: individual,
 }, null, 1));

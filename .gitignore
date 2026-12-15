@@ -9,3 +9,7 @@ cookies.json
 livro-de-receitas/*.zip
 livro-de-receitas/videos/
 livro-de-receitas/frames/
+.claude/skills/youtube-receitas-ebook/scripts/.venv/
+.claude/skills/youtube-receitas-ebook/scripts/whisper-models/
+.venv/
+whisper-models/
