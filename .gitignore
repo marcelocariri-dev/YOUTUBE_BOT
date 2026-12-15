@@ -4,3 +4,8 @@ dist
 *.log
 .DS_Store
 cookies.json
+
+# Livro de receitas: arquivos grandes gerados
+livro-de-receitas/*.zip
+livro-de-receitas/videos/
+livro-de-receitas/frames/

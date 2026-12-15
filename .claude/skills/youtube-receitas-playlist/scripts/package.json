@@ -1,0 +1,10 @@
+{
+  "name": "yt-receitas-scripts",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Busca no YouTube, playlist temporaria e download via baixa.fm (Playwright)",
+  "dependencies": {
+    "playwright": "^1.66.0"
+  }
+}

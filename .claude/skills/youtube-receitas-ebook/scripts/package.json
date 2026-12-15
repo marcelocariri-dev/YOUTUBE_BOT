@@ -1,0 +1,10 @@
+{
+  "name": "yt-receitas-ebook-scripts",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Gera os ebooks PDF (livro completo + 1 PDF por receita). O Playwright vem de ../../youtube-receitas-playlist/scripts",
+  "dependencies": {
+    "pdf-lib": "^1.17.1"
+  }
+}
