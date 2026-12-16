@@ -72,7 +72,7 @@ Regras de escrita:
 
 ## 4. Gerar os PDFs (design Confeitaria, padrão)
 
-`node build-ebooks.mjs [pasta] [--title "..."] [--subtitle "..."] [--only 1,2] [--nome livro-completo]`
+`node build-ebooks.mjs [pasta] [--title "..."] [--subtitle "..."] [--only 1,2] [--nome livro-completo] [--receitas receitas] [--capa capa.json] [--comercial]`
 
 Design **Confeitaria**: fundo creme, títulos em letra cursiva dourada (Great Vibes), texto em Cormorant Garamond e corpo sans, aquarela na capa e no sumário. Fontes OFL e imagens ficam em `assets/` (embutidas em base64, sem download). Lê `receitas/*.json` e `ebooks/capa.json` (objeto com `titulo`, `subtitulo`, `chamada`, `rodape` e `receitas` = números do mosaico; ou array simples) e grava em `<pasta>/ebooks/`:
 - `<nome>.pdf` (padrão `livro-completo.pdf`): capa, introdução (diz que as receitas vêm da descrição, dos quadros e da transcrição), sumário por categoria com **números de página exatos**, receitas por categoria e nome (2 páginas cada), créditos; rodapé numerado;
@@ -81,6 +81,8 @@ Design **Confeitaria**: fundo creme, títulos em letra cursiva dourada (Great Vi
 
 Cada seção vira PDF no chromium, as páginas são contadas e unidas com `pdf-lib`. Receitas longas tentam 4 níveis de densidade (foto de abertura menor) até caber em 2 páginas; confira `estrutura.receitas` no JSON impresso (`p.N (2 pag)`). `--nome` serve quando o leitor de PDF está com `livro-completo.pdf` aberto (erro EBUSY): grave com outro nome.
 
+`--receitas <pasta>` troca a pasta dos `NN.json` (PDFs individuais vão para `ebooks/<pasta>/`); `--capa <arquivo>` escolhe o JSON de textos da capa em `ebooks/`. O build avisa se o número no subtítulo ("12 sobremesas...") não bate com as receitas geradas. A capa deste design é só arte (o mosaico de `receitas` na capa não é usado). `--comercial` está na seção "Edição comercial".
+
 Design alternativo: `scripts/build-ebooks.classico.mjs` (visual antigo, mosaico de 6 fotos na capa, mesmos argumentos, sem `--nome`). `build-ebooks.antigo.mjs` é cópia de segurança; não usar.
 
 ## 5. Conferência visual
@@ -88,3 +90,19 @@ Design alternativo: `scripts/build-ebooks.classico.mjs` (visual antigo, mosaico 
 `scripts/.venv/Scripts/python.exe preview-pdf.py ebooks/<nome>.pdf ebooks/preview 1,3,4-5 --zoom 1.1` gera `ebooks/preview/<nome>-pNN.png` e imprime o total de páginas. Abra com a ferramenta de leitura de imagens: capa, sumário (a página indicada abre a receita certa), pelo menos 2 receitas (imagens sem corte estranho, acentos corretos, sem títulos órfãos), créditos em 1 página. Layout: CSS dentro de `build-ebooks.mjs`; conteúdo: `receitas/NN.json`, depois rode o build de novo (~25 s).
 
 Commit: `livro-de-receitas/frames/`, `videos/` e `*.zip` estão no `.gitignore`; `transcricoes/` e `ebooks/` podem ser versionados conforme a necessidade.
+
+## Edição comercial (para vender)
+
+Por quê: quadros de vídeo e texto copiado de descrição/legenda são conteúdo de terceiros e não podem ser vendidos. A edição comercial usa receitas **reescritas com voz própria** e **fotos com licença de uso comercial**, mantendo o design Confeitaria. Convenção: **planejar com Opus** (grupos, critérios, conferência) e **executar com Sonnet** (reescrita e busca de fotos).
+
+Passos (tudo na pasta do livro):
+1. **Reescrever** `receitas/NN.json` -> `receitas-comercial/NN.json` com subagentes Sonnet em grupos de 4, voz original (nada de frases copiadas), **mantendo todos os números** (quantidades, temperaturas, tempos). Esquema = o da seção 3, mais `"notaCozinha"` (aviso curto ao leitor, pode ser `""`), `"inspiracao": "Inspirada no vídeo de <canal>"`, `"imagemCapa": "fotos/NN.jpg"`, `"imagensPassos": []`, `"observacoes": ""`. Conferência numérica obrigatória: extraia todos os números do original e da reescrita e compare os multisets (diferenças só se justificadas, ex.: conversão de unidade). Confira também acentos (UTF-8 sem `�`).
+2. **Fotos**: uma por receita em `fotos/NN.jpg` (3:2, >= 2000 px quando possível), só de Unsplash, Pexels, Pixabay ou Wikimedia Commons com licença de uso comercial. Registre em `fotos/creditos.json`: `[{n, arquivo, titulo, autor, fonte, url, licenca, licencaUrl, obs}]`. `obs` começando com "Semelhante" marca foto ilustrativa (doce parecido), e o livro avisa na legenda. Pexels/Pixabay/Unsplash costumam bloquear automação; o Commons funciona (API de busca + `Special:FilePath`). CC BY e CC BY-SA exigem atribuição (autor, licença, link); o livro já a imprime.
+3. **Capa**: `ebooks/capa-comercial.json` (`titulo`, `subtitulo`, `chamada`, `rodape`); não altere `capa.json`.
+4. **Gerar**: `node build-ebooks.mjs --comercial --receitas receitas-comercial --capa capa-comercial.json --nome confeitaria-edicao-comercial`
+
+O modo comercial: recusa qualquer caminho `frames/` (erro); sem faixa de passos se `imagensPassos` está vazio; troca Fonte/Notas do editor por "Nota da cozinha" (se houver) + "Inspirada no vídeo de <canal>" (sem URL nem views); legenda "Foto: autor / Wikimedia Commons, licença" sob a foto (nos PDFs individuais com os links da licença e da foto); introdução própria (sem dizer que há transcrição); página de direitos após a capa; no fim, "Inspirações" e "Créditos das fotos" (autor, fonte, licença, link da licença e da foto). Fotos grandes são reduzidas a 2400 px só no PDF (original intacto). Saída: `ebooks/confeitaria-edicao-comercial.pdf/.html` e `ebooks/receitas-comercial/`.
+
+Conferir: `grep -c "frames/"` no HTML deve dar 0; cada receita <= 2 páginas; sumário bate com as páginas; previews (passo 5) de capa, direitos, introdução, 2 receitas e créditos. Corte ruim de foto: ajuste `capaPosicao` no JSON da receita.
+
+Antes de publicar, o usuário deve: preencher **"[Seu nome]"** na página de direitos (rode de novo com `--autor "Seu Nome"`), **rechecar cada licença e a página da foto** (as licenças podem mudar e é responsabilidade de quem publica), e decidir se mantém as fotos "ilustrativas" ou troca por fotos exatas.
