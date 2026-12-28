@@ -9,8 +9,9 @@
 //   --receitas    pasta (dentro do livro) com os NN.json; padrao "receitas". Os PDFs individuais vao para ebooks/<pasta>/
 //   --capa        arquivo de textos da capa em ebooks/; padrao capa.json
 //   --comercial   edicao para vender: NENHUM quadro de video (frames/); fotos licenciadas de fotos/ + fotos/creditos.json;
-//                 sem caixa Fonte/Notas do editor (so "Nota da cozinha" + "Inspirada no video de <canal>"), legenda de credito
-//                 sob a foto, pagina de direitos, "Inspiracoes" e "Creditos das fotos" no fim.
+//                 sem caixa Fonte/Notas do editor (so "Nota da cozinha"), legenda de credito sob a foto, pagina de direitos,
+//                 "Nota editorial" (UNICO lugar que cita o YouTube e os canais) e "Creditos das fotos" no fim.
+//                 --autor tambem aparece na capa.
 // Estrategia: cada secao (capa, intro, sumario, cada receita, creditos) e impressa em PDF separado pelo
 // chromium; as paginas de cada PDF sao contadas e tudo e unido com pdf-lib. Assim o sumario tem numeros
 // de pagina exatos, e a numeracao do rodape e carimbada depois com pdf-lib.
@@ -232,11 +233,19 @@ a { color: var(--accent2); text-decoration: none; }
 /* edicao comercial */
 .foto-cred { margin: 1.4mm 16mm 0; font: italic 500 7.4pt/1.35 var(--serif); color: var(--muted); text-align: right; word-break: break-word; }
 .foto-cred .lic { display: block; font-size: 6.2pt; opacity: .85; }
-.com .flow { padding-top: 5mm; }
-.com.d2 .flow, .com.d3 .flow { padding-top: 4mm; }
+/* 14mm no topo de todas as paginas; na primeira, a margem negativa aproxima o titulo da foto */
+.com .flow { padding-top: 14mm; }
+.com .r-title { margin-top: -9mm; }
+.com .ing { -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.com.credits .page-title { font-size: 38pt; }
+.com.credits .orn { margin-bottom: 3mm; }
+.com.credits table { font-size: 7.8pt; }
+.com.credits td { padding: 1mm 2mm 1mm 0; line-height: 1.35; }
+.com.credits .by, .com.credits a.u { font-size: 7pt; }
+.com.credits .legal { margin-top: 3mm; font-size: 7.6pt; line-height: 1.5; }
 .nota-cozinha { background: var(--paper); border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 0 2.5mm 2.5mm 0; padding: 2.6mm 4mm; font-size: 8.6pt; line-height: 1.5; margin-bottom: 3.5mm; break-inside: avoid; }
 .nota-cozinha b { font: 700 8pt var(--serif); letter-spacing: .18em; text-transform: uppercase; color: var(--accent); display: block; margin-bottom: .6mm; }
-.insp { font: italic 500 9.5pt var(--serif); color: var(--muted); text-align: center; margin: 2mm 0 0; break-inside: avoid; }
+.cover .brand { position: absolute; left: 0; right: 0; bottom: 24mm; font: 600 13pt var(--serif); font-variant: small-caps; letter-spacing: .2em; padding-left: .2em; color: var(--accent2); }
 .copy .flow { min-height: 297mm; display: flex; flex-direction: column; justify-content: flex-end; padding-bottom: 30mm; }
 .copy .txt { font-size: 8.8pt; line-height: 1.65; color: var(--muted); max-width: 120mm; }
 .copy .txt p { margin: 0 0 3.2mm; }
@@ -248,7 +257,7 @@ a { color: var(--accent2); text-decoration: none; }
 .insp-list .n { font: 700 13pt var(--serif); color: var(--accent); min-width: 8mm; }
 .insp-list .nm { font-size: 10.5pt; }
 .insp-list .ch { margin-left: auto; font: italic 500 10.5pt var(--serif); color: var(--muted); text-align: right; }
-.insp-note { margin-top: 6mm; font-size: 9pt; line-height: 1.6; color: var(--muted); }
+.insp-note { margin: 5mm 0 3mm; font-size: 9pt; line-height: 1.6; color: var(--muted); }
 `;
 
 const doc = (body, extra = '') => `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>${esc(title)}</title><style>${CSS}${extra}</style></head><body>${body}</body></html>`;
@@ -264,15 +273,16 @@ function coverHtml() {
   return `<section class="sec cover" style="${ARTE_CAPA ? `background-image:url(${ARTE_CAPA})` : ''}">
     <div class="kicker">${esc(kicker)}</div><div class="kline"><i></i><b></b><i></i></div>
     <div class="tbox"><h1 style="font-size:${pt}pt">${esc(title)}</h1><div class="sub">${esc(subtitle)}</div></div>
+    ${COM && autor !== '[Seu nome]' ? `<div class="brand">${esc(autor)}</div>` : ''}
     <div class="foot"><span class="arc"></span>${esc(rodape)}</div></section>`;
 }
 
 function copyHtml() {
   return `<section class="sec copy"><div class="flow"><div class="txt">
     <div class="tt">${esc(title)}</div><div class="st">${esc(subtitle)}</div>
-    <p>&copy; ${new Date().getFullYear()} ${esc(title)}. Todos os direitos reservados sobre o texto e o projeto gráfico. As fotografias pertencem aos seus autores e são usadas sob as licenças indicadas nos créditos.</p>
+    <p>&copy; ${new Date().getFullYear()} ${esc(autor)}. Todos os direitos reservados sobre o texto e o projeto gráfico. As fotografias pertencem aos seus autores e são usadas sob as licenças indicadas nos créditos.</p>
     <p class="autor"><b>Autoria e edição:</b> ${esc(autor)}</p>
-    <p>As receitas deste livro foram escritas e organizadas para o dia a dia da cozinha de casa, inspiradas em vídeos publicados no YouTube. Nenhum trecho de vídeo é reproduzido. Os canais e as marcas citados pertencem aos respectivos titulares, e a lista das inspirações está nas últimas páginas.</p>
+    <p>As receitas deste livro foram escritas e organizadas para o dia a dia da cozinha de casa. As marcas eventualmente citadas pertencem aos respectivos titulares.</p>
     <p>Fornos, panelas e ingredientes variam: use tempos e temperaturas como referência e confie no ponto do doce. Esta obra não substitui orientação de nutricionista ou médico; confira os ingredientes em caso de alergias e restrições alimentares.</p>
     <p>Tipografia: Cormorant Garamond e Great Vibes (SIL Open Font License 1.1).</p>
     <p>Edição digital &middot; ${new Date().getFullYear()}. Proibida a reprodução ou a revenda do arquivo sem autorização.</p>
@@ -293,9 +303,9 @@ function introHtml() {
 
 function introComHtml() {
   return `<section class="sec intro"><div class="flow"><div class="eyebrow">Antes de começar</div><h2 class="page-title">Introdução</h2>${ORN}
-    <p class="lead">Doces que conquistam à primeira colherada, escritos para quem gosta de cozinhar sem complicação.</p>
-    <p>Este livro reúne ${recipes.length} sobremesas inspiradas nas receitas de doces mais queridas e mais assistidas do YouTube. Escolhemos clássicos de todo dia, como o pudim, o brigadeiro e as tortas, e reescrevemos cada um com calma, no nosso próprio jeito de explicar: ingredientes agrupados por etapa, passos curtos e medidas caseiras.</p>
-    <p>Cada receita traz o rendimento, os tempos, a dificuldade e dicas para dar certo. Quando há um detalhe que merece atenção, ele aparece numa pequena caixa chamada <i>Nota da cozinha</i>. No fim da receita, uma linha discreta indica o canal que inspirou aquele doce, e as últimas páginas trazem a lista completa e os créditos das fotos.</p>
+    <p class="lead">Doces que conquistam à primeira colherada, para quem gosta de cozinhar com calma e sem complicação.</p>
+    <p>Este livro reúne ${recipes.length} sobremesas que nunca saem de moda, do pudim ao brigadeiro, passando por bolos, tortas e gelados. São receitas para o lanche da tarde, o almoço de domingo e aquela visita que chega sem avisar.</p>
+    <p>Antes de começar, leia a receita até o fim e separe os ingredientes. Eles aparecem agrupados por etapa, seguidos de passos curtos, rendimento, tempos, dificuldade e dicas para dar certo. Quando um detalhe merece atenção, ele vem na caixa <i>Nota da cozinha</i>.</p>
     <p>As receitas estão organizadas por categoria e, dentro de cada uma, em ordem alfabética. O sumário mostra a página de cada uma.</p>
     <div class="medidas"><div class="h-sec">Medidas caseiras usadas</div><div class="mgrid"><div><b>1 xícara (chá)</b>240 ml</div><div><b>1 colher de sopa</b>15 ml</div><div><b>1 colher de sobremesa</b>10 ml</div><div><b>1 colher de chá</b>5 ml</div><div><b>1 colher de café</b>2,5 ml</div><div><b>Forno médio</b>180 °C</div></div></div>
     <div class="note"><b>Sobre o ponto do doce.</b> Fornos, fogões e geladeiras são diferentes. Use os tempos como referência e confie no que você vê: a cor, a textura e o cheiro dizem mais que o relógio. Boas receitas e bom apetite!</div></div></section>`;
@@ -305,7 +315,7 @@ function tocHtml(pages, vinheta = true) {
   let out = '', cat = null;
   for (const r of ordered) {
     if (r.categoria !== cat) { cat = r.categoria; out += `<div class="toc-cat">${esc(cat)}</div>`; }
-    out += `<div class="toc-item"><span class="nm">${esc(r.nome)}</span><span class="by">${esc(r.canal)}</span><span class="dots"></span><span class="pg">${pages ? pages.get(r.n) : ''}</span></div>`;
+    out += `<div class="toc-item"><span class="nm">${esc(r.nome)}</span>${COM ? '' : `<span class="by">${esc(r.canal)}</span>`}<span class="dots"></span><span class="pg">${pages ? pages.get(r.n) : ''}</span></div>`;
   }
   return `<section class="sec toc"><div class="flow"><div class="eyebrow">Neste livro</div><h2 class="page-title">Sumário</h2>${ORN}${out}${ILUSTRACAO && vinheta ? `<div class="vinheta"><img src="${ILUSTRACAO}" alt=""></div>` : ''}</div></section>`;
 }
@@ -328,19 +338,21 @@ function fotoCredHtml(r, withLinks) {
   return `<div class="foto-cred">Foto: ${esc(fotoAutor(c))} / ${esc(c.fonte)}, ${esc(c.licenca)}${fotoIlustrativa(c) ? ' &middot; foto ilustrativa' : ''}${lic}</div>`;
 }
 
-function inspiracoesHtml() {
-  const rows = ordered.map((r, i) => `<div class="row"><span class="n">${i + 1}</span><span class="nm">${esc(r.nome)}</span><span class="ch">${esc((r.inspiracao || 'Inspirada no vídeo de ' + r.canal).replace(/^Inspirada/, 'inspirada'))}</span></div>`).join('');
-  return `<section class="sec insp-list"><div class="flow"><div class="eyebrow">De onde vieram</div><h2 class="page-title">Inspirações</h2>${ORN}
+// unico lugar da edicao comercial que cita o YouTube e os canais
+function notaEditorialHtml() {
+  const rows = ordered.map((r, i) => `<div class="row"><span class="n">${i + 1}</span><span class="nm">${esc(r.nome)}</span><span class="ch">${esc(r.canal)}</span></div>`).join('');
+  return `<section class="sec insp-list"><div class="flow"><div class="eyebrow">De onde vieram</div><h2 class="page-title">Nota editorial</h2>${ORN}
+    <p class="insp-note">As receitas deste livro foram inspiradas nas receitas de sobremesa mais assistidas do YouTube, reescritas e organizadas especialmente para esta edição. Abaixo, o canal que inspirou cada uma.</p>
     ${rows}
-    <p class="insp-note">Estas receitas foram reescritas e organizadas para este livro; cada uma foi inspirada num vídeo de receita muito assistido no YouTube. Todo o mérito da ideia original é dos criadores. Vale visitar os canais, assistir aos vídeos e se inscrever para apoiar quem cozinha e compartilha.</p></div></section>`;
+    <p class="insp-note">O mérito das ideias originais é de quem cozinha e compartilha. Vale visitar os canais e apoiar o trabalho de cada um. Os nomes e as marcas pertencem aos respectivos titulares; este livro não tem vínculo com eles nem é endossado por eles.</p></div></section>`;
 }
 
 function fotoCreditsHtml() {
   const rows = ordered.map((r, i) => {
     const c = creditos.get(r.n);
-    return `<tr><td class="n">${i + 1}</td><td><b>${esc(r.nome)}</b><br>Foto: “${esc(c.titulo)}”${fotoIlustrativa(c) ? ' (foto ilustrativa)' : ''}<br><span class="by">Autor: ${esc(c.autor)} &middot; Fonte: ${esc(c.fonte)} &middot; Licença: ${esc(c.licenca)}</span><br><a class="u" href="${esc(c.licencaUrl)}">${esc(c.licencaUrl)}</a><br><a class="u" href="${esc(c.url)}">${esc(c.url)}</a></td></tr>`;
+    return `<tr><td class="n">${i + 1}</td><td><b>${esc(r.nome)}</b><br>Foto: “${esc(c.titulo)}”${fotoIlustrativa(c) ? ' (foto ilustrativa)' : ''}<br><span class="by">Autor: ${esc(c.autor)} &middot; Fonte: ${esc(c.fonte)} &middot; Licença: ${esc(c.licenca)}</span><br><a class="u" href="${esc(c.licencaUrl)}">${esc(c.licencaUrl)}</a> &middot; <a class="u" href="${esc(c.url)}">${esc(c.url)}</a></td></tr>`;
   }).join('');
-  return `<section class="sec credits"><div class="flow"><div class="eyebrow">Imagens</div><h2 class="page-title">Créditos das fotos</h2>${ORN}
+  return `<section class="sec com credits"><div class="flow"><div class="eyebrow">Imagens</div><h2 class="page-title">Créditos das fotos</h2>${ORN}
     <table><tbody>${rows}</tbody></table>
     <p class="legal">Fotos usadas sem alterações além de recorte. Licenças CC BY-SA: o recorte é distribuído sob a mesma licença. As fotos marcadas como ilustrativas mostram um doce semelhante ao da receita. As fotografias pertencem aos seus autores.</p></div></section>`;
 }
@@ -363,7 +375,7 @@ function recipeHtml(r, withHeader, level = 0) {
     <div class="cols"><div class="ing"><div class="h-sec">Ingredientes</div>${grupos}</div><div class="steps"><div class="h-sec">Modo de preparo</div>${passos}</div></div>
     ${steps.length ? `<div class="strip"><div class="cap">O passo a passo em imagens</div><div class="row">${steps.map(u => `<div ${bg(u)}></div>`).join('')}</div></div>` : ''}
     ${(r.dicas || []).length ? `<div class="dicas"><div class="h-sec">Dicas</div><ul>${r.dicas.map(d => `<li>${esc(d)}</li>`).join('')}</ul></div>` : ''}
-    ${COM ? `${(r.notaCozinha || '').trim() ? `<div class="nota-cozinha"><b>Nota da cozinha</b>${esc(r.notaCozinha)}</div>` : ''}<p class="insp">${esc(r.inspiracao || 'Inspirada no vídeo de ' + r.canal)}</p>` : `<div class="fonte"><b>Fonte</b>Canal <strong>${esc(r.canal)}</strong> &middot; vídeo “${esc(r.tituloVideo)}” &middot; ${fmtViews(r.visualizacoes)} visualizações<br><a class="u" href="${esc(r.url)}">${esc(r.url)}</a></div>
+    ${COM ? `${(r.notaCozinha || '').trim() ? `<div class="nota-cozinha"><b>Nota da cozinha</b>${esc(r.notaCozinha)}</div>` : ''}` : `<div class="fonte"><b>Fonte</b>Canal <strong>${esc(r.canal)}</strong> &middot; vídeo “${esc(r.tituloVideo)}” &middot; ${fmtViews(r.visualizacoes)} visualizações<br><a class="u" href="${esc(r.url)}">${esc(r.url)}</a></div>
     ${r.observacoes && r.observacoes.trim() ? `<div class="notas"><b>Notas do editor</b>${esc(r.observacoes)}</div>` : ''}`}
   </div></section>`;
 }
@@ -423,14 +435,14 @@ const coverBuf = await renderPdf(doc(coverHtml()));
 const introBuf = await renderPdf(doc(introHtml()));
 const credBuf = await renderPdf(doc(creditsHtml()));
 const copyBuf = COM ? await renderPdf(doc(copyHtml())) : null;
-const inspBuf = COM ? await renderPdf(doc(inspiracoesHtml())) : null;
-const fixed = { cover: await countPages(coverBuf), copy: copyBuf ? await countPages(copyBuf) : 0, intro: await countPages(introBuf), insp: inspBuf ? await countPages(inspBuf) : 0, cred: await countPages(credBuf) };
+const notaBuf = COM ? await renderPdf(doc(notaEditorialHtml())) : null;
+const fixed = { cover: await countPages(coverBuf), copy: copyBuf ? await countPages(copyBuf) : 0, intro: await countPages(introBuf), nota: notaBuf ? await countPages(notaBuf) : 0, cred: await countPages(credBuf) };
 // 3) sumario: o numero de paginas dele nao depende dos numeros; renderiza e conta, depois renderiza de novo com as paginas
 // a ilustracao no fim do sumario so entra se couber sem criar pagina nova
 let tocBuf = await renderPdf(doc(tocHtml(null, false)));
 const tocPages = await countPages(tocBuf);
 const tocVinheta = (await countPages(await renderPdf(doc(tocHtml(null, true))))) === tocPages;
-let cursor = fixed.cover + fixed.copy + fixed.intro + tocPages + 1; // numero da 1a pagina da 1a receita (1-based)
+let cursor = fixed.cover + fixed.copy + fixed.nota + fixed.intro + tocPages + 1; // numero da 1a pagina da 1a receita (1-based)
 const startPage = new Map();
 for (const r of ordered) { startPage.set(r.n, cursor); cursor += recPdf.get(r.n).pages; }
 tocBuf = await renderPdf(doc(tocHtml(startPage, tocVinheta)));
@@ -438,7 +450,7 @@ if (await countPages(tocBuf) !== tocPages) throw new Error('o sumario mudou de t
 
 // 4) livro completo (pdf-lib)
 const book_ = await PDFDocument.create();
-book_.setTitle(title); book_.setSubject(subtitle); book_.setLanguage('pt-BR'); book_.setProducer('build-ebooks.mjs'); book_.setCreator('youtube-receitas-ebook');
+book_.setTitle(title); book_.setSubject(subtitle); book_.setLanguage('pt-BR'); book_.setProducer('build-ebooks.mjs'); book_.setCreator(COM ? 'build-ebooks.mjs' : 'youtube-receitas-ebook'); if (COM && autor !== '[Seu nome]') book_.setAuthor(autor);
 const pageOwner = []; // por pagina: nome da receita (para o rodape) ou titulo do livro
 async function append(buf, label) {
   const src = await PDFDocument.load(buf);
@@ -446,17 +458,16 @@ async function append(buf, label) {
   pgs.forEach(p => { book_.addPage(p); pageOwner.push(label); });
 }
 await append(coverBuf, '');
-if (COM) await append(copyBuf, '');
+if (COM) { await append(copyBuf, ''); await append(notaBuf, title); }
 await append(introBuf, title); await append(tocBuf, title);
 for (const r of ordered) await append(recPdf.get(r.n).buf, `${r.categoria}  |  ${r.nome}`);
-if (COM) await append(inspBuf, title);
 await append(credBuf, title);
 await stamp(book_, i => pageOwner[i], 1, COM ? fixed.cover + fixed.copy : 1);
 const bookBytes = await book_.save();
 fs.writeFileSync(path.join(outDir, outName + '.pdf'), bookBytes);
 
 // 5) HTML autocontido do livro completo
-const fullHtml = doc(coverHtml() + (COM ? copyHtml() : '') + introHtml() + tocHtml(startPage, tocVinheta) + ordered.map(r => recipeHtml(r, false, recPdf.get(r.n).level)).join('') + (COM ? inspiracoesHtml() : '') + creditsHtml(),
+const fullHtml = doc(coverHtml() + (COM ? copyHtml() + notaEditorialHtml() : '') + introHtml() + tocHtml(startPage, tocVinheta) + ordered.map(r => recipeHtml(r, false, recPdf.get(r.n).level)).join('') + creditsHtml(),
   `@media screen{ html,body{ background:#e6dcc4 } .sec{ background:var(--cream); width:210mm; min-height:297mm; margin:8mm auto; box-shadow:0 2px 14px rgba(0,0,0,.25) } }`);
 fs.writeFileSync(path.join(outDir, outName + '.html'), fullHtml);
 
@@ -465,7 +476,7 @@ const individual = [];
 for (const r of [...recipes].sort((a, b) => a.n - b.n)) {
   const { buf } = await renderRecipe(r, true);
   const pdf = await PDFDocument.load(buf);
-  pdf.setTitle(`${r.nome} — ${title}`); pdf.setLanguage('pt-BR');
+  pdf.setTitle(`${r.nome} — ${title}`); if (COM && autor !== '[Seu nome]') pdf.setAuthor(autor); pdf.setLanguage('pt-BR');
   await stamp(pdf, () => `${title}  |  ${r.nome}`, 1, false);
   const file = path.join(indivDir, `${pad(r.n)}-${slugify(r.nome)}.pdf`);
   const bytes = await pdf.save();
@@ -477,6 +488,6 @@ await browser.close();
 
 console.log(JSON.stringify({
   livro: { pdf: `ebooks/${outName}.pdf`, paginas: book_.getPageCount(), kb: Math.round(bookBytes.length / 1024) },
-  estrutura: { capa: fixed.cover, ...(COM ? { direitos: fixed.copy, inspiracoes: fixed.insp } : {}), intro: fixed.intro, sumario: tocPages, creditos: fixed.cred, receitas: Object.fromEntries(ordered.map(r => [pad(r.n), `p.${startPage.get(r.n)} (${recPdf.get(r.n).pages} pag)`])) },
+  estrutura: { capa: fixed.cover, ...(COM ? { direitos: fixed.copy, notaEditorial: fixed.nota } : {}), intro: fixed.intro, sumario: tocPages, creditos: fixed.cred, receitas: Object.fromEntries(ordered.map(r => [pad(r.n), `p.${startPage.get(r.n)} (${recPdf.get(r.n).pages} pag)`])) },
   individuais: individual,
 }, null, 1));
