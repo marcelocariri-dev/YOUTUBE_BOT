@@ -3,7 +3,8 @@
 //   <saida>-miolo.pdf   paginas avulsas com sangria (topo, base e lado externo), sem capa, fontes embutidas
 //   <saida>-capa.pdf    contracapa + lombada + frente em uma unica pagina, com sangria nos 4 lados
 // Uso: node build-kdp.mjs [pastaDoLivro] [--base confeitaria-edicao-comercial] [--capa capa-comercial.json]
-//        [--contracapa contracapa-kdp.json] [--saida confeitaria] [--autor "Books of Grace"]
+//        [--contracapa contracapa-kdp.json] [--saida confeitaria] [--autor "Books of Grace"] [--pasta impressa-kdp]
+// Ingles: --base confeitaria-en --capa capa-en.json --contracapa contracapa-kdp-en.json --saida confeitaria-en --pasta impressa-kdp-en
 // Medidas (ajuda da KDP, conferida em 2026-12-27): sangria 0,125"; margens min. 0,375"; lombada = paginas x 0,002347";
 // texto na lombada so com mais de 79 paginas; imagens >= 300 dpi; fonte >= 7 pt; linhas >= 0,75 pt; 24 a 590 paginas.
 import fs from 'fs';
@@ -17,11 +18,11 @@ const ROOT = path.resolve(here, '..', '..', '..', '..');
 const toUrl = p => new URL('file:///' + p.replace(/\\/g, '/')).href;
 const { launch } = await import(toUrl(path.join(ROOT, '.claude/skills/youtube-receitas-playlist/scripts/launch.mjs')));
 
-const opt = { base: 'confeitaria-edicao-comercial', capa: 'capa-comercial.json', contracapa: 'contracapa-kdp.json', saida: 'confeitaria', autor: 'Books of Grace' };
+const opt = { base: 'confeitaria-edicao-comercial', capa: 'capa-comercial.json', contracapa: 'contracapa-kdp.json', saida: 'confeitaria', pasta: 'impressa-kdp', autor: 'Books of Grace' };
 let book = path.join(ROOT, 'livro-de-receitas');
 const av = process.argv.slice(2);
 for (let i = 0; i < av.length; i++) av[i].startsWith('--') ? (opt[av[i].slice(2)] = av[++i]) : (book = path.resolve(av[i]));
-const eb = path.join(book, 'ebooks'), out = path.join(eb, 'impressa-kdp');
+const eb = path.join(book, 'ebooks'), out = path.join(eb, opt.pasta);
 fs.mkdirSync(out, { recursive: true });
 const json = f => JSON.parse(fs.readFileSync(path.join(eb, f), 'utf8'));
 const capa = json(opt.capa), contra = json(opt.contracapa);
@@ -41,7 +42,7 @@ function ff(input, vf, name) {
   const o = path.join(out, name);
   const r = spawnSync(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-y', ...input, '-frames:v', '1', '-q:v', '2', ...vf, o], { encoding: 'utf8' });
   if (r.status !== 0) throw new Error('ffmpeg: ' + (r.stderr || r.error));
-  const u = b64(o, 'image/jpeg'); fs.unlinkSync(o); return u;
+  const u = b64(o, name.endsWith('.png') ? 'image/png' : 'image/jpeg'); fs.unlinkSync(o); return u;
 }
 
 const browser = await launch();
@@ -52,7 +53,7 @@ const pdfOf = async o => Buffer.from(await page.pdf({ printBackground: true, ...
 // ---------- miolo ----------
 let html = fs.readFileSync(path.join(eb, opt.base + '.html'), 'utf8');
 html = html.replace(/@font-face\{[^}]*\}/g, '').replace(/@media screen\{[^<]*(?=<\/style>)/, '');
-const ilus = ff(['-f', 'lavfi', '-i', `color=0x${CREAM.slice(1)}:s=1100x508`, '-i', path.join(ASSETS, 'ilustracao.png')], ['-filter_complex', '[0][1]overlay=format=rgb,format=yuvj444p'], '_i.jpg');
+const ilus = ff(['-f', 'lavfi', '-i', `color=0x${CREAM.slice(1)}:s=1100x508,format=gbrp`, '-i', path.join(ASSETS, 'ilustracao.png')], ['-filter_complex', '[0][1]overlay=format=gbrp,format=rgb24'], '_i.png');
 const printCss = `${FONTS}
   .hero{margin:12mm 21.5mm 0} .foto-cred{margin:1.4mm 21.5mm 0}        /* 167 mm: a menor foto (1984 px) fica acima de 300 dpi */
   .com.credits .by,.com.credits a.u{font-size:7.2pt}                     /* fonte minima da KDP: 7 pt */
@@ -63,6 +64,7 @@ const printCss = `${FONTS}
   .rosto .orn{position:absolute;left:0;right:0;top:152mm}
   .rosto .brand{position:absolute;left:0;right:0;bottom:30mm;font:600 14pt var(--serif);font-variant:small-caps;letter-spacing:.2em;color:var(--accent2)}`;
 await page.setContent(html, { waitUntil: 'load' });
+const LANG = await page.evaluate(() => document.documentElement.lang);
 const secs = await page.evaluate(({ css, ilus, t, s, a, fotos }) => {
   const st = document.createElement('style'); st.textContent = css; document.head.append(st);
   const orn = document.querySelector('.orn').outerHTML, cover = document.querySelector('.sec.cover');
@@ -70,9 +72,10 @@ const secs = await page.evaluate(({ css, ilus, t, s, a, fotos }) => {
   r.innerHTML = `<h1>${t}</h1><div class="sub">${s}</div>${orn}<div class="brand">${a}</div>`;
   cover.replaceWith(r);
   document.querySelectorAll('.vinheta img').forEach(i => { i.src = ilus; });
-  const ed = [...document.querySelectorAll('.copy p')].find(p => p.textContent.startsWith('Edição digital'));
+  const ed = [...document.querySelectorAll('.copy p')].find(p => /^(Edição digital|Digital edition)/.test(p.textContent));
   if (!ed) throw new Error('linha "Edição digital" não encontrada');
-  ed.textContent = ed.textContent.replace(/^Edição digital(.*?\d{4})\..*$/, 'Edição impressa$1. Proibida a reprodução total ou parcial sem autorização.');
+  ed.textContent = ed.textContent.replace(/^Edição digital(.*?\d{4})\..*$/, 'Edição impressa$1. Proibida a reprodução total ou parcial sem autorização.')
+    .replace(/^Digital edition(.*?\d{4})\..*$/, 'Print edition$1. No part of this book may be reproduced without permission.');
   document.querySelector('.credits .legal').append(' ' + fotos);
   const all = [...document.querySelectorAll('.sec')];
   return all.map(x => x.matches('.rosto,.copy') ? '' : x.matches('.recipe') ? `${x.querySelector('.chip').textContent}  |  ${x.querySelector('.r-title').textContent}` : t);
@@ -97,7 +100,7 @@ await ready();
 const foot = await PDFDocument.load(await pdfOf({ preferCSSPageSize: true }));
 if (foot.getPageCount() !== N) throw new Error('rodapes fora de passo');
 const miolo = await PDFDocument.create();
-const meta = d => { d.setTitle(capa.titulo); d.setSubject(capa.subtitulo); d.setAuthor(opt.autor); d.setLanguage('pt-BR'); };
+const meta = d => { d.setTitle(capa.titulo); d.setSubject(capa.subtitulo); d.setAuthor(opt.autor); d.setLanguage(LANG); };
 meta(miolo);
 const feet = await miolo.embedPdf(foot, foot.getPageIndices());
 let i = 0;
@@ -126,7 +129,7 @@ const g = (c, e) => `'${c}-${c - e}*clip((hypot((X-W/2)/(W/2),(Y-H*.46)/(H*.54))
 const fundo = ff(['-f', 'lavfi', '-i', `color=white:s=${px(X) + 6}x${px(CH) + 2}`], ['-vf', `format=gbrp,geq=r=${g(242, 229)}:g=${g(234, 219)}:b=${g(211, 194)},format=yuvj444p`], '_b.jpg');
 const foto = f => ff(['-i', path.join(book, f.arquivo)], ['-vf', `crop='min(iw,ih)':'min(iw,ih)':'(iw-min(iw,ih))*${f.x ?? .5}':'(ih-min(iw,ih))*${f.y ?? .5}',scale='min(900,iw)':-2`], '_f.jpg');
 const PT = Math.min(120, Math.round(1320 / Math.max(11, capa.titulo.length)));
-const capaHtml = `<!doctype html><html lang="pt-BR"><meta charset="utf-8"><style>${FONTS}
+const capaHtml = `<!doctype html><html lang="${LANG}"><meta charset="utf-8"><style>${FONTS}
 @page{size:${CW / IN}in ${CH / IN}in;margin:0}*{box-sizing:border-box;margin:0}html{-webkit-print-color-adjust:exact}
 body{width:${mm(CW)};height:${mm(CH - .5)};position:relative;overflow:hidden;background:#e6dcc3;color:#a98140;--s:"Cormorant Garamond"}
 .back{position:absolute;left:0;top:0;width:${mm(X + .3)};height:${mm(CH)}}

@@ -4,7 +4,8 @@
 //   ebooks/receitas/NN-<slug>.pdf  um PDF por receita (mesmo layout + cabecalho com o titulo do livro)
 //   Para conferir visualmente: python preview-pdf.py <pdf> <pasta> (PyMuPDF)
 // Uso: node build-ebooks.mjs [pastaDoLivro] [--title "Titulo do livro"] [--subtitle "..."] [--only 1,2] [--nome livro-completo]
-//        [--receitas <pasta>] [--capa <arquivo>] [--comercial [--autor "Seu Nome"]]
+//        [--receitas <pasta>] [--capa <arquivo>] [--comercial [--autor "Seu Nome"]] [--idioma en] [--sem-individuais]
+//   --idioma en   edicao comercial em ingles (EUA); exige --comercial e receitas ja traduzidas (receitas-en/)
 //   pastaDoLivro  padrao: <projeto>/livro-de-receitas
 //   --receitas    pasta (dentro do livro) com os NN.json; padrao "receitas". Os PDFs individuais vao para ebooks/<pasta>/
 //   --capa        arquivo de textos da capa em ebooks/; padrao capa.json
@@ -32,7 +33,7 @@ const { launch } = await import(toUrl(path.join(PROJECT_ROOT, '.claude/skills/yo
 const args = process.argv.slice(2);
 let book = path.join(PROJECT_ROOT, 'livro-de-receitas');
 let title = null; // padrao: "titulo" de ebooks/capa.json, senao 'As Melhores Sobremesas do YouTube'
-let subtitle = null, only = null, outName = 'livro-completo', recName = 'receitas', capaName = 'capa.json', COM = false, autor = '[Seu nome]'; // --nome <base>: grava <base>.pdf/.html (ex.: se livro-completo.pdf estiver aberto no leitor)
+let subtitle = null, only = null, outName = 'livro-completo', recName = 'receitas', capaName = 'capa.json', COM = false, autor = '[Seu nome]', EN = false, INDIV = true; // --nome <base>: grava <base>.pdf/.html (ex.: se livro-completo.pdf estiver aberto no leitor)
 for (let i = 0; i < args.length; i++) {
   const a = args[i];
   if (a === '--title') title = args[++i];
@@ -41,10 +42,15 @@ for (let i = 0; i < args.length; i++) {
   else if (a === '--receitas') recName = args[++i];
   else if (a === '--capa') capaName = args[++i];
   else if (a === '--comercial') COM = true;
+  else if (a === '--idioma') EN = args[++i] === 'en';
+  else if (a === '--sem-individuais') INDIV = false;
   else if (a === '--autor') autor = args[++i]; // nome na pagina de direitos (padrao: placeholder "[Seu nome]")
   else if (a === '--only') only = args[++i].split(',').map(Number);
   else book = path.resolve(a);
 }
+
+if (EN && !COM) throw new Error('--idioma en exige --comercial');
+const T = (pt, en) => EN ? en : pt; // textos fixos do livro
 
 // ---------- dados ----------
 const pad = n => String(n).padStart(2, '0');
@@ -260,7 +266,7 @@ a { color: var(--accent2); text-decoration: none; }
 .insp-note { margin: 5mm 0 3mm; font-size: 9pt; line-height: 1.6; color: var(--muted); }
 `;
 
-const doc = (body, extra = '') => `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>${esc(title)}</title><style>${CSS}${extra}</style></head><body>${body}</body></html>`;
+const doc = (body, extra = '') => `<!doctype html><html lang="${T('pt-BR', 'en-US')}"><head><meta charset="utf-8"><title>${esc(title)}</title><style>${CSS}${extra}</style></head><body>${body}</body></html>`;
 
 // altura da foto de abertura: receitas longas tentam alturas menores ate caberem em menos paginas
 const HERO_MM = [86, 72, 58, 46]; // indice = nivel de densidade (classes .d0 a .d3 no CSS)
@@ -278,6 +284,15 @@ function coverHtml() {
 }
 
 function copyHtml() {
+  if (EN) return `<section class="sec copy"><div class="flow"><div class="txt">
+    <div class="tt">${esc(title)}</div><div class="st">${esc(subtitle)}</div>
+    <p>&copy; ${new Date().getFullYear()} ${esc(autor)}. All rights reserved in the text and design. The photographs belong to their authors and are used under the licenses listed in the photo credits.</p>
+    <p class="autor"><b>Written and published by:</b> ${esc(autor)}</p>
+    <p>The recipes in this book were written and organized for everyday home cooking. Any trademarks mentioned belong to their respective owners.</p>
+    <p>Ovens, pans, and ingredients vary: use times and temperatures as a guide and trust the look and texture of the dessert. This book is not a substitute for advice from a dietitian or doctor. Many recipes contain milk, eggs, wheat, or nuts, so check every label if you have allergies or dietary restrictions.</p>
+    <p>Type: Cormorant Garamond and Great Vibes (SIL Open Font License 1.1).</p>
+    <p>Digital edition &middot; ${new Date().getFullYear()}. No part of this file may be reproduced or resold without permission.</p>
+  </div></div></section>`;
   return `<section class="sec copy"><div class="flow"><div class="txt">
     <div class="tt">${esc(title)}</div><div class="st">${esc(subtitle)}</div>
     <p>&copy; ${new Date().getFullYear()} ${esc(autor)}. Todos os direitos reservados sobre o texto e o projeto gráfico. As fotografias pertencem aos seus autores e são usadas sob as licenças indicadas nos créditos.</p>
@@ -302,6 +317,14 @@ function introHtml() {
 }
 
 function introComHtml() {
+  if (EN) return `<section class="sec intro"><div class="flow"><div class="eyebrow">Before you begin</div><h2 class="page-title">Introduction</h2>${ORN}
+    <p class="lead">In Brazil, a confeitaria is the neighborhood pastry shop. This book brings a little of it to your kitchen.</p>
+    <p>Here are ${recipes.length} desserts that Brazilian home cooks come back to again and again. Some were born in Brazil, like brigadeiros, pudim, and pavê. Others, like cheesecake and apple cake, came from elsewhere and found a place at the table.</p>
+    <p>Read each recipe through before you start and set out the ingredients. They are grouped by stage, followed by short steps and tips. When a detail deserves attention, look for the <i>Kitchen note</i>. Recipes are arranged by category, then alphabetically.</p>
+    <div class="medidas"><div class="h-sec">Measures</div><div class="mgrid"><div><b>1 cup</b>240 ml</div><div><b>1 tablespoon</b>15 ml</div><div><b>1 teaspoon</b>5 ml</div><div><b>1 stick of butter</b>8 tbsp (113 g)</div><div><b>1 ounce</b>28 g</div><div><b>Moderate oven</b>350°F (180°C)</div></div></div>
+    <div class="medidas"><div class="h-sec">The Brazilian pantry</div>
+    <p><b>Table cream (media crema)</b> is a mild, shelf-stable cream sold in cans or cartons, usually with the Hispanic foods. It does not whip. <b>Maria cookies</b> are plain, crisp cookies found in the same aisle; graham crackers or other plain cookies can stand in. <b>Chocolate powder</b> is sweetened cocoa, like the mix for chocolate milk. <b>Sweetened condensed milk</b> is the heart of Brazilian sweets. Do not swap in evaporated milk.</p></div>
+    <div class="note"><b>About conversions.</b> These recipes were first written in metric and Brazilian measures. Cup amounts are rounded, so when a weight is given, a kitchen scale is the most accurate choice.</div></div></section>`;
   return `<section class="sec intro"><div class="flow"><div class="eyebrow">Antes de começar</div><h2 class="page-title">Introdução</h2>${ORN}
     <p class="lead">Doces que conquistam à primeira colherada, para quem gosta de cozinhar com calma e sem complicação.</p>
     <p>Este livro reúne ${recipes.length} sobremesas que nunca saem de moda, do pudim ao brigadeiro, passando por bolos, tortas e gelados. São receitas para o lanche da tarde, o almoço de domingo e aquela visita que chega sem avisar.</p>
@@ -317,7 +340,7 @@ function tocHtml(pages, vinheta = true) {
     if (r.categoria !== cat) { cat = r.categoria; out += `<div class="toc-cat">${esc(cat)}</div>`; }
     out += `<div class="toc-item"><span class="nm">${esc(r.nome)}</span>${COM ? '' : `<span class="by">${esc(r.canal)}</span>`}<span class="dots"></span><span class="pg">${pages ? pages.get(r.n) : ''}</span></div>`;
   }
-  return `<section class="sec toc"><div class="flow"><div class="eyebrow">Neste livro</div><h2 class="page-title">Sumário</h2>${ORN}${out}${ILUSTRACAO && vinheta ? `<div class="vinheta"><img src="${ILUSTRACAO}" alt=""></div>` : ''}</div></section>`;
+  return `<section class="sec toc"><div class="flow"><div class="eyebrow">${T('Neste livro', 'In this book')}</div><h2 class="page-title">${T('Sumário', 'Contents')}</h2>${ORN}${out}${ILUSTRACAO && vinheta ? `<div class="vinheta"><img src="${ILUSTRACAO}" alt=""></div>` : ''}</div></section>`;
 }
 
 function creditsHtml() {
@@ -335,11 +358,15 @@ function fotoCredHtml(r, withLinks) {
   const c = creditos.get(r.n);
   if (!c) return '';
   const lic = withLinks ? `<span class="lic">Licença: <a href="${esc(c.licencaUrl)}">${esc(c.licencaUrl)}</a> &middot; <a href="${esc(c.url)}">${esc(c.url)}</a></span>` : '';
-  return `<div class="foto-cred">Foto: ${esc(fotoAutor(c))} / ${esc(c.fonte)}, ${esc(c.licenca)}${fotoIlustrativa(c) ? ' &middot; foto ilustrativa' : ''}${lic}</div>`;
+  return `<div class="foto-cred">${T('Foto', 'Photo')}: ${esc(fotoAutor(c))} / ${esc(c.fonte)}, ${esc(c.licenca)}${fotoIlustrativa(c) ? T(' &middot; foto ilustrativa', ' &middot; representative photo') : ''}${lic}</div>`;
 }
 
 // unico lugar da edicao comercial que cita o YouTube e os canais
 function notaEditorialHtml() {
+  if (EN) return `<section class="sec insp-list"><div class="flow"><div class="eyebrow">Where they came from</div><h2 class="page-title">Editor’s Note</h2>${ORN}
+    <p class="insp-note">The recipes in this book were inspired by some of the most-watched dessert recipes on Brazilian YouTube, rewritten and organized for this edition. Below is the channel that inspired each one.</p>
+    ${ordered.map((r, i) => `<div class="row"><span class="n">${i + 1}</span><span class="nm">${esc(r.nome)}</span><span class="ch">${esc(r.canal)}</span></div>`).join('')}
+    <p class="insp-note">Credit for the original ideas goes to the people who cook and share. Their channels are well worth a visit. Names and trademarks belong to their respective owners; this book is not affiliated with or endorsed by them.</p></div></section>`;
   const rows = ordered.map((r, i) => `<div class="row"><span class="n">${i + 1}</span><span class="nm">${esc(r.nome)}</span><span class="ch">${esc(r.canal)}</span></div>`).join('');
   return `<section class="sec insp-list"><div class="flow"><div class="eyebrow">De onde vieram</div><h2 class="page-title">Nota editorial</h2>${ORN}
     <p class="insp-note">As receitas deste livro foram inspiradas nas receitas de sobremesa mais assistidas do YouTube, reescritas e organizadas especialmente para esta edição. Abaixo, o canal que inspirou cada uma.</p>
@@ -350,11 +377,11 @@ function notaEditorialHtml() {
 function fotoCreditsHtml() {
   const rows = ordered.map((r, i) => {
     const c = creditos.get(r.n);
-    return `<tr><td class="n">${i + 1}</td><td><b>${esc(r.nome)}</b><br>Foto: “${esc(c.titulo)}”${fotoIlustrativa(c) ? ' (foto ilustrativa)' : ''}<br><span class="by">Autor: ${esc(c.autor)} &middot; Fonte: ${esc(c.fonte)} &middot; Licença: ${esc(c.licenca)}</span><br><a class="u" href="${esc(c.licencaUrl)}">${esc(c.licencaUrl)}</a> &middot; <a class="u" href="${esc(c.url)}">${esc(c.url)}</a></td></tr>`;
+    return `<tr><td class="n">${i + 1}</td><td><b>${esc(r.nome)}</b><br>${T('Foto', 'Photo')}: “${esc(EN ? c.tituloOriginal.replace(/\.\w+$/, '') : c.titulo)}”${fotoIlustrativa(c) ? T(' (foto ilustrativa)', ' (representative photo)') : ''}<br><span class="by">${T('Autor', 'Author')}: ${esc(c.autor)} &middot; ${T('Fonte', 'Source')}: ${esc(c.fonte)} &middot; ${T('Licença', 'License')}: ${esc(c.licenca)}</span><br><a class="u" href="${esc(c.licencaUrl)}">${esc(c.licencaUrl)}</a> &middot; <a class="u" href="${esc(c.url)}">${esc(c.url)}</a></td></tr>`;
   }).join('');
-  return `<section class="sec com credits"><div class="flow"><div class="eyebrow">Imagens</div><h2 class="page-title">Créditos das fotos</h2>${ORN}
+  return `<section class="sec com credits"><div class="flow"><div class="eyebrow">${T('Imagens', 'Images')}</div><h2 class="page-title">${T('Créditos das fotos', 'Photo Credits')}</h2>${ORN}
     <table><tbody>${rows}</tbody></table>
-    <p class="legal">Fotos usadas sem alterações além de recorte. Licenças CC BY-SA: o recorte é distribuído sob a mesma licença. As fotos marcadas como ilustrativas mostram um doce semelhante ao da receita. As fotografias pertencem aos seus autores.</p></div></section>`;
+    <p class="legal">${T('Fotos usadas sem alterações além de recorte. Licenças CC BY-SA: o recorte é distribuído sob a mesma licença. As fotos marcadas como ilustrativas mostram um doce semelhante ao da receita. As fotografias pertencem aos seus autores.', 'Photos are unaltered except for cropping and resizing. CC BY-SA licenses: the cropped version is shared under the same license. Photos marked as representative show a dessert similar to the one in the recipe. The photographs belong to their authors.')}</p></div></section>`;
 }
 
 function recipeHtml(r, withHeader, level = 0) {
@@ -364,7 +391,7 @@ function recipeHtml(r, withHeader, level = 0) {
   const grupos = (r.grupos || []).map(g => `<div class="grp">${g.titulo ? `<h4>${esc(g.titulo)}</h4>` : ''}<ul>${g.ingredientes.map(i => `<li>${esc(i)}</li>`).join('')}</ul></div>`).join('');
   const passos = (r.passos || []).map(p => `<div class="grp">${p.titulo ? `<h4>${esc(p.titulo)}</h4>` : ''}<ol>${p.itens.map(i => `<li>${esc(i)}</li>`).join('')}</ol></div>`).join('');
   const steps = (r.imagensPassos || []).map(img).filter(Boolean);
-  const meta = [['Rendimento', r.rendimento], ['Preparo', r.tempoPreparo], ['Tempo total', r.tempoTotal], ['Dificuldade', r.dificuldade]]
+  const meta = [[T('Rendimento', 'Yield'), r.rendimento], [T('Preparo', 'Prep'), r.tempoPreparo], [T('Tempo total', 'Total time'), r.tempoTotal], [T('Dificuldade', 'Difficulty'), r.dificuldade]]
     .map(([k, v]) => `<div><div class="k">${k}</div><div class="v">${esc(v || '—')}</div></div>`).join('');
   return `<section class="sec recipe${COM ? ' com' : ''} d${level}">
     ${withHeader ? `<div class="hdr"><b>${esc(title)}</b><span>Receita ${pad(r.n)}</span></div>` : ''}
@@ -372,10 +399,10 @@ function recipeHtml(r, withHeader, level = 0) {
     <div class="flow"><h2 class="r-title">${esc(r.nome)}</h2>
     <div class="meta">${meta}</div>
     <p class="resumo">${esc(r.resumo)}</p>
-    <div class="cols"><div class="ing"><div class="h-sec">Ingredientes</div>${grupos}</div><div class="steps"><div class="h-sec">Modo de preparo</div>${passos}</div></div>
+    <div class="cols"><div class="ing"><div class="h-sec">${T('Ingredientes', 'Ingredients')}</div>${grupos}</div><div class="steps"><div class="h-sec">${T('Modo de preparo', 'Directions')}</div>${passos}</div></div>
     ${steps.length ? `<div class="strip"><div class="cap">O passo a passo em imagens</div><div class="row">${steps.map(u => `<div ${bg(u)}></div>`).join('')}</div></div>` : ''}
-    ${(r.dicas || []).length ? `<div class="dicas"><div class="h-sec">Dicas</div><ul>${r.dicas.map(d => `<li>${esc(d)}</li>`).join('')}</ul></div>` : ''}
-    ${COM ? `${(r.notaCozinha || '').trim() ? `<div class="nota-cozinha"><b>Nota da cozinha</b>${esc(r.notaCozinha)}</div>` : ''}` : `<div class="fonte"><b>Fonte</b>Canal <strong>${esc(r.canal)}</strong> &middot; vídeo “${esc(r.tituloVideo)}” &middot; ${fmtViews(r.visualizacoes)} visualizações<br><a class="u" href="${esc(r.url)}">${esc(r.url)}</a></div>
+    ${(r.dicas || []).length ? `<div class="dicas"><div class="h-sec">${T('Dicas', 'Tips')}</div><ul>${r.dicas.map(d => `<li>${esc(d)}</li>`).join('')}</ul></div>` : ''}
+    ${COM ? `${(r.notaCozinha || '').trim() ? `<div class="nota-cozinha"><b>${T('Nota da cozinha', 'Kitchen note')}</b>${esc(r.notaCozinha)}</div>` : ''}` : `<div class="fonte"><b>Fonte</b>Canal <strong>${esc(r.canal)}</strong> &middot; vídeo “${esc(r.tituloVideo)}” &middot; ${fmtViews(r.visualizacoes)} visualizações<br><a class="u" href="${esc(r.url)}">${esc(r.url)}</a></div>
     ${r.observacoes && r.observacoes.trim() ? `<div class="notas"><b>Notas do editor</b>${esc(r.observacoes)}</div>` : ''}`}
   </div></section>`;
 }
@@ -383,7 +410,7 @@ function recipeHtml(r, withHeader, level = 0) {
 // ---------- renderizacao ----------
 const outDir = path.join(book, 'ebooks');
 const indivDir = path.join(outDir, recName);
-fs.mkdirSync(indivDir, { recursive: true });
+if (INDIV) fs.mkdirSync(indivDir, { recursive: true });
 const browser = await launch();
 const page = await (await browser.newContext({ locale: 'pt-BR' })).newPage();
 
@@ -450,7 +477,7 @@ if (await countPages(tocBuf) !== tocPages) throw new Error('o sumario mudou de t
 
 // 4) livro completo (pdf-lib)
 const book_ = await PDFDocument.create();
-book_.setTitle(title); book_.setSubject(subtitle); book_.setLanguage('pt-BR'); book_.setProducer('build-ebooks.mjs'); book_.setCreator(COM ? 'build-ebooks.mjs' : 'youtube-receitas-ebook'); if (COM && autor !== '[Seu nome]') book_.setAuthor(autor);
+book_.setTitle(title); book_.setSubject(subtitle); book_.setLanguage(T('pt-BR', 'en-US')); book_.setProducer('build-ebooks.mjs'); book_.setCreator(COM ? 'build-ebooks.mjs' : 'youtube-receitas-ebook'); if (COM && autor !== '[Seu nome]') book_.setAuthor(autor);
 const pageOwner = []; // por pagina: nome da receita (para o rodape) ou titulo do livro
 async function append(buf, label) {
   const src = await PDFDocument.load(buf);
@@ -473,10 +500,10 @@ fs.writeFileSync(path.join(outDir, outName + '.html'), fullHtml);
 
 // 6) PDFs individuais (com cabecalho do livro)
 const individual = [];
-for (const r of [...recipes].sort((a, b) => a.n - b.n)) {
+for (const r of INDIV ? [...recipes].sort((a, b) => a.n - b.n) : []) {
   const { buf } = await renderRecipe(r, true);
   const pdf = await PDFDocument.load(buf);
-  pdf.setTitle(`${r.nome} — ${title}`); if (COM && autor !== '[Seu nome]') pdf.setAuthor(autor); pdf.setLanguage('pt-BR');
+  pdf.setTitle(`${r.nome} — ${title}`); if (COM && autor !== '[Seu nome]') pdf.setAuthor(autor); pdf.setLanguage(T('pt-BR', 'en-US'));
   await stamp(pdf, () => `${title}  |  ${r.nome}`, 1, false);
   const file = path.join(indivDir, `${pad(r.n)}-${slugify(r.nome)}.pdf`);
   const bytes = await pdf.save();
